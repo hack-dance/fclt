@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fakeClaudeOAuthTokens } from "../test/anthropic-token-fixtures";
 import {
   buildProjectRenderPlan,
   type ProjectRenderPlanV1,
@@ -301,6 +302,25 @@ describe("Claude project render producers", () => {
           "FCLT_PR_CLAUDE_SECRET_VALUE"
         );
       }
+    }
+  });
+
+  it.each(
+    fakeClaudeOAuthTokens.map((token, index) => [index + 1, token] as const)
+  )("rejects Claude OAuth fixture %i in an MCP argument", (_index, token) => {
+    for (const argument of [token, `Bearer%20${token}`]) {
+      expect(() =>
+        renderClaudeProjectTarget({
+          destination: ".mcp.json",
+          producer: "claude-mcp-json",
+          sourceTexts: [
+            JSON.stringify({
+              mcpServers: { local: { command: "node", args: [argument] } },
+            }),
+          ],
+          tool: "claude",
+        })
+      ).toThrow("contains a secret-shaped literal");
     }
   });
 

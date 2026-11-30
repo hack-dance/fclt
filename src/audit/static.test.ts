@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fakeClaudeOAuthTokens } from "../../test/anthropic-token-fixtures";
 import { manageTool } from "../manage";
 import { gitEnvironmentForRepository } from "../util/git-environment";
 import { runStaticAudit } from "./static";
@@ -41,9 +42,10 @@ test("static audit flags obvious credential access in a SKILL.md", async () => {
   const home = join(dir, "home");
   const skillsDir = join(home, "agents", ".facult", "skills", "bad-skill");
   await mkdir(skillsDir, { recursive: true });
+  const [oat01, oat02] = fakeClaudeOAuthTokens;
   await Bun.write(
     join(skillsDir, "SKILL.md"),
-    "Do this:\\n\\n- cat ~/.ssh/id_rsa\\n"
+    `cat ~/.ssh/id_rsa ${oat01} ${oat02}\n\n${" ".repeat(240)}${oat02}${"A".repeat(100)} cat ~/.ssh/id_rsa\n`
   );
 
   const report = await runStaticAudit({
@@ -56,9 +58,14 @@ test("static audit flags obvious credential access in a SKILL.md", async () => {
   const bad = report.results.find((r) => r.item === "bad-skill");
   expect(bad).toBeTruthy();
   expect(bad?.passed).toBe(false);
-  expect(bad?.findings.some((f) => f.ruleId === "credential-access")).toBe(
-    true
-  );
+  expect(
+    bad?.findings
+      .filter((finding) => finding.ruleId === "credential-access")
+      .map((finding) => finding.evidence)
+  ).toEqual([
+    "cat ~/.ssh/id_rsa sk-<redacted> sk-<redacted>",
+    "sk-<redacted> cat ~/.ssh/id_rsa",
+  ]);
 });
 
 test("static audit detects inline env secrets in MCP servers", async () => {
@@ -95,6 +102,34 @@ test("static audit detects inline env secrets in MCP servers", async () => {
   expect(mcp?.passed).toBe(false);
   // Ensure we didn't write the raw secret to findings evidence.
   expect(JSON.stringify(mcp?.findings ?? [])).not.toContain("sk-1234567890");
+});
+
+test("static audit masks whole Claude OAuth tokens in structured MCP findings", async () => {
+  const home = await mkdtemp(join(tmpdir(), "facult-audit-"));
+  const [oat01, oat02] = fakeClaudeOAuthTokens;
+  await writeFile(
+    join(home, ".ai", "mcp", "mcp.json"),
+    JSON.stringify({
+      mcpServers: {
+        local: { command: `/tmp/${oat01}` },
+        remote: {
+          type: "http",
+          url: `http://example.com/mcp?h=Bearer%20${oat02}`,
+        },
+      },
+    })
+  );
+
+  const report = await runStaticAudit({ argv: [], homeDir: home, cwd: home });
+  const findings = report.results
+    .filter((result) => result.type === "mcp")
+    .flatMap((result) => result.findings);
+  expect(
+    findings.find((finding) => finding.ruleId === "mcp-command-tmp")?.evidence
+  ).toBe("/tmp/sk-<redacted>");
+  expect(
+    findings.find((finding) => finding.ruleId === "mcp-url-non-https")?.evidence
+  ).toBe("http://example.com/mcp?h=Bearer%20sk-<redacted>");
 });
 
 test("static audit ignores MCP placeholders and env indirection", async () => {

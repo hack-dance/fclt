@@ -13,6 +13,10 @@ import type { AssetFile, McpConfig, ScanResult, SourceResult } from "./scan";
 import { scan } from "./scan";
 import { packageVersion } from "./status";
 import { parseJsonLenient } from "./util/json";
+import {
+  hasInlineSecretToken,
+  redactInlineSecretTokens,
+} from "./util/secret-patterns";
 import { computeSkillOccurrences } from "./util/skills";
 
 export interface InventoryAuthSummary {
@@ -116,13 +120,11 @@ interface InventoryOptions {
 
 const SECRET_KEY_RE = /(TOKEN|KEY|SECRET|PASSWORD|PASS|BEARER|AUTH)/i;
 const ENV_REF_RE = /^\$?\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/;
-const SECRETY_STRING_RE =
-  /\b(sk-[A-Za-z0-9]{10,}|ghp_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,})\b/g;
 const SECRET_ASSIGNMENT_RE =
   /\b([A-Za-z0-9_-]*(?:TOKEN|KEY|SECRET|PASSWORD|PASS|BEARER|AUTH)[A-Za-z0-9_-]*)\s*=\s*("([^"]*)"|'([^']*)'|[^\s"'&]+)/gi;
 const SECRET_URL_PARAM_RE =
   /([?&][A-Za-z0-9_.-]*(?:token|key|secret|password|pass|bearer|auth)[A-Za-z0-9_.-]*=)([^&#\s"']+)/gi;
-const BEARER_RE = /\bBearer\s+([A-Za-z0-9._~+/=-]{10,})\b/gi;
+const BEARER_RE = /\bBearer\s+([A-Za-z0-9._~+/=-]{10,})/gi;
 const URL_QUERY_KEY_PREFIX_RE = /^[?&]/;
 const TRAILING_EQUALS_RE = /=$/;
 
@@ -141,15 +143,15 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 function redactPossibleSecrets(value: string): string {
-  return value
+  const sanitized = value
     .replace(SECRET_ASSIGNMENT_RE, (_match, key: string, rawValue: string) => {
       const quote =
         rawValue.startsWith('"') || rawValue.startsWith("'") ? rawValue[0] : "";
       return `${key}=${quote}<redacted>${quote}`;
     })
     .replace(SECRET_URL_PARAM_RE, "$1<redacted>")
-    .replace(BEARER_RE, "Bearer <redacted>")
-    .replace(SECRETY_STRING_RE, "<redacted>");
+    .replace(BEARER_RE, "Bearer <redacted>");
+  return redactInlineSecretTokens(sanitized);
 }
 
 function sanitizeDefinition(value: unknown): unknown {
@@ -223,11 +225,10 @@ function addStringSecretFindings(args: {
     }
   }
 
-  if (BEARER_RE.test(value) || SECRETY_STRING_RE.test(value)) {
+  if (BEARER_RE.test(value) || hasInlineSecretToken(value)) {
     inlineSecretKeys.add(location);
   }
   BEARER_RE.lastIndex = 0;
-  SECRETY_STRING_RE.lastIndex = 0;
 }
 
 function summarizeAuth(definition: unknown): InventoryAuthSummary {

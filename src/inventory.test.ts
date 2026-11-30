@@ -2,6 +2,10 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  claudeOAuthPrefixOnly,
+  fakeClaudeOAuthTokens,
+} from "../test/anthropic-token-fixtures";
 import { buildAgentInventory, parseInventoryArgs } from "./inventory";
 
 test("inventory consolidates skills, instructions, and MCP auth metadata without leaking secrets", async () => {
@@ -27,6 +31,10 @@ test("inventory consolidates skills, instructions, and MCP auth metadata without
               "serve",
               'API_KEY="0123456789abcdef0123456789abcdef"',
               "https://example.com/mcp?token=abcdef0123456789",
+              ...fakeClaudeOAuthTokens,
+              claudeOAuthPrefixOnly,
+              `Bearer ${fakeClaudeOAuthTokens[1]}`,
+              `--header=Authorization%3A${fakeClaudeOAuthTokens[0]}`,
             ],
             env: {
               GITHUB_TOKEN: "github_pat_1234567890abcdef",
@@ -72,6 +80,18 @@ test("inventory consolidates skills, instructions, and MCP auth metadata without
   expect(JSON.stringify(github)).not.toContain("token=abcdef0123456789");
   expect(github?.args?.[2]).toBe('API_KEY="<redacted>"');
   expect(github?.args?.[3]).toBe("https://example.com/mcp?token=<redacted>");
+  expect(github?.args?.slice(4)).toEqual([
+    "<redacted>",
+    "<redacted>",
+    claudeOAuthPrefixOnly,
+    "Bearer <redacted>",
+    "--header=Authorization%3A<redacted>",
+  ]);
+  expect(github?.auth.inlineSecretKeys).toContain("args[4]");
+  expect(github?.auth.inlineSecretKeys).toContain("args[5]");
+  expect(github?.auth.inlineSecretKeys).not.toContain("args[6]");
+  expect(github?.auth.inlineSecretKeys).toContain("args[7]");
+  expect(github?.auth.inlineSecretKeys).toContain("args[8]");
   expect(inventory.mcpCapabilities).toHaveLength(1);
   expect(inventory.mcpCapabilities[0]?.preferred.name).toBe("github");
 });

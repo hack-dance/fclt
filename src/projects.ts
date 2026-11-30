@@ -56,6 +56,7 @@ import {
   repositoryIdentityFromGitFacts,
 } from "./repository-identity";
 import { withoutLocalGitEnvironment } from "./util/git-environment";
+import { ANTHROPIC_TOKEN_RE } from "./util/secret-patterns";
 
 const DEFAULT_MAX_VISITS = 10_000;
 const DEFAULT_MAX_RESULTS = 250;
@@ -1512,6 +1513,7 @@ function privacyFindings(
   if (
     SECRET_SHAPE_RE.test(content) ||
     STANDALONE_CREDENTIAL_RE.test(content) ||
+    ANTHROPIC_TOKEN_RE.test(content) ||
     GITHUB_STATELESS_TOKEN_RE.test(content) ||
     PRIVATE_KEY_RE.test(content)
   ) {

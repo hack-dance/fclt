@@ -1,4 +1,5 @@
 import { parse as parseYaml } from "yaml";
+import { ANTHROPIC_TOKEN_RE } from "./util/secret-patterns";
 
 const CODEX_AGENT_DESTINATION_RE =
   /^\.codex\/agents\/([a-z0-9][a-z0-9_-]*?)\.toml$/;
@@ -67,7 +68,7 @@ function parseToml(text: string, label: string): Record<string, unknown> {
 
 function assertNoRecognizableSecretValues(value: unknown, label: string): void {
   if (typeof value === "string") {
-    if (SECRET_VALUE_RE.test(value)) {
+    if (ANTHROPIC_TOKEN_RE.test(value) || SECRET_VALUE_RE.test(value)) {
       secret(`${label} contains a secret-shaped literal.`);
     }
     return;

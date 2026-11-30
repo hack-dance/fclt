@@ -2,6 +2,10 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import {
+  claudeOAuthPrefixOnly,
+  fakeClaudeOAuthTokens,
+} from "../test/anthropic-token-fixtures";
 import { facultAiIndexPath } from "./paths";
 
 async function writeJson(p: string, data: unknown) {
@@ -15,6 +19,7 @@ test("show redacts MCP secrets by default (use --show-secrets to bypass)", async
   const mcpPath = join(rootDir, "mcp", "mcp.json");
 
   const secret = "sk-1234567890ABCDEFGHIJK"; // matches redaction regex
+  const args = ["server.js", ...fakeClaudeOAuthTokens, claudeOAuthPrefixOnly];
 
   await mkdir(join(rootDir, "mcp"), { recursive: true });
 
@@ -29,7 +34,7 @@ test("show redacts MCP secrets by default (use --show-secrets to bypass)", async
           path: mcpPath,
           definition: {
             command: "node",
-            args: ["server.js"],
+            args,
             env: { OPENAI_API_KEY: secret },
           },
         },
@@ -44,7 +49,7 @@ test("show redacts MCP secrets by default (use --show-secrets to bypass)", async
     mcpServers: {
       alpha: {
         command: "node",
-        args: ["server.js"],
+        args,
         env: { OPENAI_API_KEY: secret },
       },
     },
@@ -75,6 +80,10 @@ test("show redacts MCP secrets by default (use --show-secrets to bypass)", async
     expect({ code, err }).toEqual({ code: 0, err: "" });
     expect(out).not.toContain(secret);
     expect(out).toContain("<redacted>");
+    expect(out).not.toContain("FAKE_FIRST");
+    expect(out).not.toContain("FAKE_SECOND");
+    expect(out).not.toContain("PAYLOADAA");
+    expect(out).toContain(claudeOAuthPrefixOnly);
   }
 
   {
@@ -88,5 +97,8 @@ test("show redacts MCP secrets by default (use --show-secrets to bypass)", async
     ]);
     expect(code).toBe(0);
     expect(out).toContain(secret);
+    for (const token of fakeClaudeOAuthTokens) {
+      expect(out).toContain(token);
+    }
   }
 });

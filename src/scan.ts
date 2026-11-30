@@ -16,6 +16,7 @@ import {
   sanitizeCodexTomlMcpText,
 } from "./util/codex-toml";
 import { parseJsonLenient } from "./util/json";
+import { redactInlineSecretTokens } from "./util/secret-patterns";
 import { computeSkillOccurrences } from "./util/skills";
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -116,14 +117,12 @@ class ScanTrackingError extends Error {
 
 const GLOB_CHARS_REGEX = /[*?[]/;
 const PATH_SEGMENT_SPLIT_RE = /[\\/]+/;
-const SECRETY_STRING_RE =
-  /\b(sk-[A-Za-z0-9]{10,}|ghp_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,})\b/g;
 const FIRST_LINE_SPLIT_RE = /\r?\n/;
 const GITDIR_LINE_RE = /^gitdir:\s*(.+)\s*$/i;
 const SECRET_ENV_KEY_RE = /(TOKEN|KEY|SECRET|PASSWORD|PASS|BEARER)/i;
 
 function redactPossibleSecrets(value: string): string {
-  return value.replace(SECRETY_STRING_RE, "<redacted>");
+  return redactInlineSecretTokens(value);
 }
 
 function expandTilde(p: string, home: string): string {
