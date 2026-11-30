@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { chmod, mkdir, readdir, readFile, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { fakeClaudeOAuthTokens } from "../test/anthropic-token-fixtures";
 import { restoreEnvironmentVariable } from "../test/environment";
 import { listWritebacks } from "./ai";
 import {
@@ -16,6 +17,7 @@ import {
   reconciliationReviewById,
   reconciliationStatus,
 } from "./reconciliation";
+import { redactReconciliationText } from "./reconciliation-adapters";
 import {
   initializeReconciliationConfig,
   parseReconciliationConfig,
@@ -313,6 +315,12 @@ describe("reconciliation config", () => {
 });
 
 describe("source reconciliation", () => {
+  it("masks whole Claude OAuth tokens in reconciliation text", () => {
+    expect(
+      redactReconciliationText(`logged ${fakeClaudeOAuthTokens.join(" ")}.`)
+    ).toBe("logged <redacted-token> <redacted-token>.");
+  });
+
   it("rejects non-canonical review ids before resolving a window path", async () => {
     const fixture = await makeFixture();
     expect(

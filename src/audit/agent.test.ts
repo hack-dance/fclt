@@ -13,6 +13,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
+import { fakeClaudeOAuthTokens } from "../../test/anthropic-token-fixtures";
 import { restoreEnvironmentVariable } from "../../test/environment";
 import {
   evaluateAgentAudit,
@@ -116,7 +117,10 @@ test("agent audit runs over discovered skills and MCP servers (with injected run
   // Canonical store (test-only).
   const skillDir = join(home, ".ai", "skills", "ok-skill");
   await mkdir(skillDir, { recursive: true });
-  await Bun.write(join(skillDir, "SKILL.md"), "Hello\\n");
+  await Bun.write(
+    join(skillDir, "SKILL.md"),
+    `OAuth examples: ${fakeClaudeOAuthTokens.join(" ")}.\n`
+  );
 
   const mcpDir = join(home, ".ai", "mcp");
   await mkdir(mcpDir, { recursive: true });
@@ -137,22 +141,25 @@ test("agent audit runs over discovered skills and MCP servers (with injected run
     )
   );
 
+  const prompts: string[] = [];
   const report = await runAgentAudit({
     argv: ["--with", "claude", "--max-items", "10"],
     homeDir: home,
     cwd: dir,
-    runner: async (_tool, _prompt) => ({
-      output: {
-        passed: true,
-        findings: [],
-        notes: "ok",
-      },
-      model: "test-model",
-    }),
+    runner: (_tool, prompt) => {
+      prompts.push(prompt);
+      return Promise.resolve({
+        output: { passed: true, findings: [], notes: "ok" },
+        model: "test-model",
+      });
+    },
   });
 
   expect(report.mode).toBe("agent");
   expect(report.agent.tool).toBe("claude");
+  expect(prompts.join("\n")).toContain(
+    "OAuth examples: <redacted> <redacted>."
+  );
   expect(
     report.results.some((r) => r.type === "skill" && r.item === "ok-skill")
   ).toBe(true);

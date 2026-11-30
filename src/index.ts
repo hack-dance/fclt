@@ -47,6 +47,7 @@ import {
   loadIndex,
 } from "./query";
 import { parseJsonLenient } from "./util/json";
+import { INLINE_SECRET_RE } from "./util/secret-patterns";
 
 type ListKind =
   | "skills"
@@ -856,13 +857,11 @@ async function findCommand(argv: string[]) {
 }
 
 const SECRET_KEY_RE = /(TOKEN|KEY|SECRET|PASSWORD|PASS|BEARER)/i;
-const SECRETY_STRING_RE =
-  /\b(sk-[A-Za-z0-9]{10,}|ghp_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,})\b/g;
 const INLINE_NAME_DESCRIPTION_RE = /^name:\s+\S+\s+description:\s*/i;
 const TRAILING_NEWLINE_RE = /\n$/;
 
 function redactPossibleSecrets(value: string): string {
-  return value.replace(SECRETY_STRING_RE, "<redacted>");
+  return value.replace(INLINE_SECRET_RE, "<redacted>");
 }
 
 function sanitizeForDisplay(value: unknown): unknown {

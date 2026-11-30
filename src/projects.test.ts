@@ -19,6 +19,10 @@ import {
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import {
+  claudeOAuthPrefixOnly,
+  fakeClaudeOAuthTokens,
+} from "../test/anthropic-token-fixtures";
 import { runFixtureGit } from "../test/git-fixture";
 import { enableEvolutionLoop, runEvolutionLoop } from "./evolution-loop";
 import {
@@ -1686,6 +1690,9 @@ Read \\server\share\private.toml.
 ghs_APP_ID.${"a".repeat(240)}.${"b".repeat(240)}
 `,
         "docs/aws-token.md": "# Secret\n\nAKIAIOSFODNN7EXAMPLE\n",
+        "docs/anthropic-oat01.md": `# Secret\n\n${fakeClaudeOAuthTokens[0]}\n`,
+        "docs/anthropic-oat02.md": `# Secret\n\n${fakeClaudeOAuthTokens[1]}\n`,
+        "docs/anthropic-prefix.md": `# Prefix\n\n${claudeOAuthPrefixOnly}\n`,
         "docs/oversized.md": `# Oversized\n\n${"a".repeat(1024 * 1024)}\n`,
       },
     });
@@ -1699,10 +1706,17 @@ ghs_APP_ID.${"a".repeat(240)}.${"b".repeat(240)}
     const safe = await planProjectEnrollment({
       projectRoot: repo,
       homeDir: home,
-      guidance: ["docs/safe.md", "docs/url-paths.md"],
+      guidance: [
+        "docs/safe.md",
+        "docs/url-paths.md",
+        "docs/anthropic-prefix.md",
+      ],
     });
-    expect(safe.guidancePreview[0]?.path).toBe("docs/safe.md");
-    expect(safe.guidancePreview[1]?.path).toBe("docs/url-paths.md");
+    expect(safe.guidancePreview.map((entry) => entry.path)).toEqual([
+      "docs/anthropic-prefix.md",
+      "docs/safe.md",
+      "docs/url-paths.md",
+    ]);
     for (const guidance of [
       "docs/local.md",
       "docs/linux-home.md",
@@ -1754,6 +1768,8 @@ ghs_APP_ID.${"a".repeat(240)}.${"b".repeat(240)}
       "docs/github-fine-grained-token.md",
       "docs/github-stateless-token.md",
       "docs/aws-token.md",
+      "docs/anthropic-oat01.md",
+      "docs/anthropic-oat02.md",
     ]) {
       await expect(
         planProjectEnrollment({

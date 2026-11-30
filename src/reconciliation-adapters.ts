@@ -20,6 +20,7 @@ import type {
   SourceRecord,
   WritebackSourceConfig,
 } from "./reconciliation-types";
+import { ANTHROPIC_TOKENS_RE } from "./util/secret-patterns";
 import { normalizeWritebackArrays } from "./writeback-arrays";
 import {
   type WritebackScopeMetadata,
@@ -144,6 +145,7 @@ export function redactReconciliationText(value: string): string {
     .replace(JSON_SECRET_VALUE_RE, "$1<redacted>$2")
     .replace(AUTHORIZATION_VALUE_RE, "$1<redacted>")
     .replace(SECRET_VALUE_RE, "$1<redacted>")
+    .replace(ANTHROPIC_TOKENS_RE, "<redacted-token>")
     .replace(SECRET_TOKEN_RE, "<redacted-token>")
     .replace(AWS_ACCESS_KEY_RE, "<redacted-aws-access-key>")
     .replace(JWT_RE, "<redacted-jwt>")

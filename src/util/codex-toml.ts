@@ -1,9 +1,9 @@
+import { INLINE_SECRET_RE } from "./secret-patterns";
+
 const SECTION_RE = /^\s*\[([^\]]+)\]\s*$/;
 const DOUBLE_QUOTED_KEY_RE = /^"([^"]+)"(.*)$/;
 const SINGLE_QUOTED_KEY_RE = /^'([^']+)'(.*)$/;
 
-const SECRETY_STRING_RE =
-  /\b(sk-[A-Za-z0-9]{10,}|ghp_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,})\b/g;
 const SECRET_KEY_RE = /(TOKEN|KEY|SECRET|PASSWORD|PASS|BEARER)/i;
 
 function normalizeNewlines(text: string): string {
@@ -88,7 +88,7 @@ export function sanitizeCodexTomlMcpText(text: string): string {
   const normalized = normalizeNewlines(text);
 
   // 1) Redact obvious token formats.
-  let out = normalized.replace(SECRETY_STRING_RE, "<redacted>");
+  let out = normalized.replace(INLINE_SECRET_RE, "<redacted>");
 
   // 2) Redact TOML assignments for secret-ish keys: FOO_TOKEN = "..."
   out = out.replace(
@@ -116,7 +116,7 @@ export function sanitizeCodexTomlForAudit(value: unknown): unknown {
   // Keep this file focused; callers can use sanitizeCodexTomlMcpText() on strings.
   if (typeof value === "string") {
     // Avoid leaking token-like substrings when embedding in other payloads.
-    const redacted = value.replace(SECRETY_STRING_RE, "<redacted>");
+    const redacted = value.replace(INLINE_SECRET_RE, "<redacted>");
     if (SECRET_KEY_RE.test(value)) {
       return "<redacted>";
     }

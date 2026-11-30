@@ -3,6 +3,7 @@ import { chmod, mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { fakeClaudeOAuthTokens } from "../test/anthropic-token-fixtures";
 import { scan } from "./scan";
 
 function fixturePath(rel: string): string {
@@ -376,6 +377,33 @@ test("scan summarizes Cursor project hooks.json (fixture)", async () => {
       String(c).includes("github_pat_")
     )
   ).toBe(false);
+});
+
+test("scan masks whole Claude OAuth tokens in hook commands", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "facult-scan-"));
+  const home = join(dir, "home");
+  const hooksPath = join(dir, ".cursor", "hooks.json");
+  await mkdir(join(dir, ".cursor"), { recursive: true });
+  await Bun.write(
+    hooksPath,
+    JSON.stringify({
+      hooks: {
+        preCommit: [{ command: `echo ${fakeClaudeOAuthTokens.join(" ")}` }],
+      },
+    })
+  );
+
+  const res = await scan([], {
+    cwd: dir,
+    homeDir: home,
+    includeConfigFrom: false,
+    from: [],
+  });
+
+  const hooks = res.sources
+    .find((source) => source.id === "cursor-project")
+    ?.assets.files.find((asset) => asset.path === hooksPath);
+  expect(hooks?.summary?.hookCommands).toEqual(["echo <redacted> <redacted>"]);
 });
 
 test("default scan records MCP config parse errors for invalid JSON", async () => {

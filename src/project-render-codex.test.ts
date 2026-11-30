@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fakeClaudeOAuthTokens } from "../test/anthropic-token-fixtures";
 import {
   buildProjectRenderPlan,
   type ProjectRenderPlanV1,
@@ -227,6 +228,21 @@ http_headers = { Authorization = "Bearer secret-value" }
         );
       }
     }
+  });
+
+  it.each(
+    fakeClaudeOAuthTokens.map((token, index) => [index + 1, token] as const)
+  )("rejects Claude OAuth fixture %i in an MCP argument", (_index, token) => {
+    expect(() =>
+      renderCodexProjectTarget({
+        destination: ".codex/config.toml",
+        producer: "codex-config-toml",
+        sourceTexts: [
+          `[mcp_servers.local]\ncommand = "node"\nargs = ["${token}"]\n`,
+        ],
+        tool: "codex",
+      })
+    ).toThrow("contains a secret-shaped literal");
   });
 
   it("rejects user-owned plugin and provider configuration explicitly", () => {

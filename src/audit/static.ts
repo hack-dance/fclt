@@ -26,6 +26,7 @@ import {
 } from "../util/codex-toml";
 import type { GitPathExposure } from "../util/git";
 import { parseJsonLenient } from "../util/json";
+import { ANTHROPIC_TOKENS_RE } from "../util/secret-patterns";
 import {
   type AuditEvaluation,
   auditedRootsFromScan,
@@ -186,6 +187,7 @@ function parseFromFlags(argv: string[]): string[] {
 function redactInlineSecrets(text: string): string {
   // Minimal redaction to avoid writing obvious tokens to audit output.
   return text
+    .replace(ANTHROPIC_TOKENS_RE, "sk-<redacted>")
     .replace(/\b(sk-[A-Za-z0-9]{10,})\b/g, "sk-<redacted>")
     .replace(/\b(ghp_[A-Za-z0-9]{10,})\b/g, "ghp_<redacted>")
     .replace(/\b(github_pat_[A-Za-z0-9_]{10,})\b/g, "github_pat_<redacted>");
@@ -204,11 +206,28 @@ function lineOfOffset(text: string, offset: number): number {
   return lines;
 }
 
-function summarizeEvidence(text: string, offset: number): string {
+function summarizeEvidence(
+  text: string,
+  offset: number,
+  anthropicTokens: RegExpExecArray[]
+): string {
   const start = Math.max(0, offset - 80);
   const end = Math.min(text.length, offset + 160);
-  const snippet = text.slice(start, end).replace(/\s+/g, " ").trim();
-  return redactInlineSecrets(snippet);
+  let cursor = start;
+  let snippet = "";
+  // Mask overlapping tokens before slicing can remove the prefix.
+  for (const token of anthropicTokens) {
+    if (token.index >= end) {
+      break;
+    }
+    const tokenEnd = token.index + token[0].length;
+    if (tokenEnd > start) {
+      snippet += `${text.slice(cursor, Math.max(cursor, token.index))}sk-<redacted>`;
+      cursor = tokenEnd;
+    }
+  }
+  snippet += text.slice(cursor, end);
+  return redactInlineSecrets(snippet.replace(/\s+/g, " ").trim());
 }
 
 function compileRules(rules: AuditRule[]): CompiledAuditRule[] {
@@ -547,7 +566,7 @@ function structuredMcpChecks({
       message:
         "MCP server command references /tmp (risky executable location).",
       location: `${configPath}:${serverName}:command`,
-      evidence: command,
+      evidence: redactInlineSecrets(command),
     });
   }
 
@@ -558,7 +577,7 @@ function structuredMcpChecks({
       ruleId: "mcp-url-non-https",
       message: "MCP server URL uses http:// (non-TLS).",
       location: `${configPath}:${serverName}:url`,
-      evidence: url,
+      evidence: redactInlineSecrets(url),
     });
   }
 
@@ -634,6 +653,7 @@ function applyRulesToText({
   text: string;
 }): AuditFinding[] {
   const findings: AuditFinding[] = [];
+  const anthropicTokens = [...text.matchAll(ANTHROPIC_TOKENS_RE)];
   for (const rule of rules) {
     if (!shouldApplyRule(rule, target)) {
       continue;
@@ -648,7 +668,7 @@ function applyRulesToText({
         ruleId: rule.id,
         message: rule.message,
         location,
-        evidence: summarizeEvidence(text, idx),
+        evidence: summarizeEvidence(text, idx, anthropicTokens),
       });
     }
   }
@@ -675,6 +695,7 @@ function applyRulesToFileText({
   text: string;
 }): AuditFinding[] {
   const findings: AuditFinding[] = [];
+  const anthropicTokens = [...text.matchAll(ANTHROPIC_TOKENS_RE)];
   for (const rule of rules) {
     // Treat assets like instruction/config text rather than MCP server definitions.
     if (!shouldApplyRule(rule, "skill")) {
@@ -688,7 +709,7 @@ function applyRulesToFileText({
         ruleId: rule.id,
         message: rule.message,
         location: `${filePath}:${line}`,
-        evidence: summarizeEvidence(text, idx),
+        evidence: summarizeEvidence(text, idx, anthropicTokens),
       });
     }
   }

@@ -13,6 +13,7 @@ import type { AssetFile, McpConfig, ScanResult, SourceResult } from "./scan";
 import { scan } from "./scan";
 import { packageVersion } from "./status";
 import { parseJsonLenient } from "./util/json";
+import { INLINE_SECRET_RE } from "./util/secret-patterns";
 import { computeSkillOccurrences } from "./util/skills";
 
 export interface InventoryAuthSummary {
@@ -116,8 +117,6 @@ interface InventoryOptions {
 
 const SECRET_KEY_RE = /(TOKEN|KEY|SECRET|PASSWORD|PASS|BEARER|AUTH)/i;
 const ENV_REF_RE = /^\$?\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/;
-const SECRETY_STRING_RE =
-  /\b(sk-[A-Za-z0-9]{10,}|ghp_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,})\b/g;
 const SECRET_ASSIGNMENT_RE =
   /\b([A-Za-z0-9_-]*(?:TOKEN|KEY|SECRET|PASSWORD|PASS|BEARER|AUTH)[A-Za-z0-9_-]*)\s*=\s*("([^"]*)"|'([^']*)'|[^\s"'&]+)/gi;
 const SECRET_URL_PARAM_RE =
@@ -149,7 +148,7 @@ function redactPossibleSecrets(value: string): string {
     })
     .replace(SECRET_URL_PARAM_RE, "$1<redacted>")
     .replace(BEARER_RE, "Bearer <redacted>")
-    .replace(SECRETY_STRING_RE, "<redacted>");
+    .replace(INLINE_SECRET_RE, "<redacted>");
 }
 
 function sanitizeDefinition(value: unknown): unknown {
@@ -223,11 +222,10 @@ function addStringSecretFindings(args: {
     }
   }
 
-  if (BEARER_RE.test(value) || SECRETY_STRING_RE.test(value)) {
+  if (BEARER_RE.test(value) || value.search(INLINE_SECRET_RE) !== -1) {
     inlineSecretKeys.add(location);
   }
   BEARER_RE.lastIndex = 0;
-  SECRETY_STRING_RE.lastIndex = 0;
 }
 
 function summarizeAuth(definition: unknown): InventoryAuthSummary {
