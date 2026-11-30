@@ -308,18 +308,20 @@ describe("Claude project render producers", () => {
   it.each(
     fakeClaudeOAuthTokens.map((token, index) => [index + 1, token] as const)
   )("rejects Claude OAuth fixture %i in an MCP argument", (_index, token) => {
-    expect(() =>
-      renderClaudeProjectTarget({
-        destination: ".mcp.json",
-        producer: "claude-mcp-json",
-        sourceTexts: [
-          JSON.stringify({
-            mcpServers: { local: { command: "node", args: [token] } },
-          }),
-        ],
-        tool: "claude",
-      })
-    ).toThrow("contains a secret-shaped literal");
+    for (const argument of [token, `Bearer%20${token}`]) {
+      expect(() =>
+        renderClaudeProjectTarget({
+          destination: ".mcp.json",
+          producer: "claude-mcp-json",
+          sourceTexts: [
+            JSON.stringify({
+              mcpServers: { local: { command: "node", args: [argument] } },
+            }),
+          ],
+          tool: "claude",
+        })
+      ).toThrow("contains a secret-shaped literal");
+    }
   });
 
   it("rejects unsupported settings and inline agent MCP definitions", () => {

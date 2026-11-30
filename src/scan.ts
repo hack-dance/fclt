@@ -16,7 +16,7 @@ import {
   sanitizeCodexTomlMcpText,
 } from "./util/codex-toml";
 import { parseJsonLenient } from "./util/json";
-import { INLINE_SECRET_RE } from "./util/secret-patterns";
+import { redactInlineSecretTokens } from "./util/secret-patterns";
 import { computeSkillOccurrences } from "./util/skills";
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -122,7 +122,7 @@ const GITDIR_LINE_RE = /^gitdir:\s*(.+)\s*$/i;
 const SECRET_ENV_KEY_RE = /(TOKEN|KEY|SECRET|PASSWORD|PASS|BEARER)/i;
 
 function redactPossibleSecrets(value: string): string {
-  return value.replace(INLINE_SECRET_RE, "<redacted>");
+  return redactInlineSecretTokens(value);
 }
 
 function expandTilde(p: string, home: string): string {

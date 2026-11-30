@@ -47,7 +47,7 @@ import {
   loadIndex,
 } from "./query";
 import { parseJsonLenient } from "./util/json";
-import { INLINE_SECRET_RE } from "./util/secret-patterns";
+import { redactInlineSecretTokens } from "./util/secret-patterns";
 
 type ListKind =
   | "skills"
@@ -861,7 +861,7 @@ const INLINE_NAME_DESCRIPTION_RE = /^name:\s+\S+\s+description:\s*/i;
 const TRAILING_NEWLINE_RE = /\n$/;
 
 function redactPossibleSecrets(value: string): string {
-  return value.replace(INLINE_SECRET_RE, "<redacted>");
+  return redactInlineSecretTokens(value);
 }
 
 function sanitizeForDisplay(value: unknown): unknown {

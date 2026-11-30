@@ -13,7 +13,10 @@ import type { AssetFile, McpConfig, ScanResult, SourceResult } from "./scan";
 import { scan } from "./scan";
 import { packageVersion } from "./status";
 import { parseJsonLenient } from "./util/json";
-import { INLINE_SECRET_RE } from "./util/secret-patterns";
+import {
+  hasInlineSecretToken,
+  redactInlineSecretTokens,
+} from "./util/secret-patterns";
 import { computeSkillOccurrences } from "./util/skills";
 
 export interface InventoryAuthSummary {
@@ -121,7 +124,7 @@ const SECRET_ASSIGNMENT_RE =
   /\b([A-Za-z0-9_-]*(?:TOKEN|KEY|SECRET|PASSWORD|PASS|BEARER|AUTH)[A-Za-z0-9_-]*)\s*=\s*("([^"]*)"|'([^']*)'|[^\s"'&]+)/gi;
 const SECRET_URL_PARAM_RE =
   /([?&][A-Za-z0-9_.-]*(?:token|key|secret|password|pass|bearer|auth)[A-Za-z0-9_.-]*=)([^&#\s"']+)/gi;
-const BEARER_RE = /\bBearer\s+([A-Za-z0-9._~+/=-]{10,})\b/gi;
+const BEARER_RE = /\bBearer\s+([A-Za-z0-9._~+/=-]{10,})/gi;
 const URL_QUERY_KEY_PREFIX_RE = /^[?&]/;
 const TRAILING_EQUALS_RE = /=$/;
 
@@ -140,15 +143,15 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 function redactPossibleSecrets(value: string): string {
-  return value
+  const sanitized = value
     .replace(SECRET_ASSIGNMENT_RE, (_match, key: string, rawValue: string) => {
       const quote =
         rawValue.startsWith('"') || rawValue.startsWith("'") ? rawValue[0] : "";
       return `${key}=${quote}<redacted>${quote}`;
     })
     .replace(SECRET_URL_PARAM_RE, "$1<redacted>")
-    .replace(BEARER_RE, "Bearer <redacted>")
-    .replace(INLINE_SECRET_RE, "<redacted>");
+    .replace(BEARER_RE, "Bearer <redacted>");
+  return redactInlineSecretTokens(sanitized);
 }
 
 function sanitizeDefinition(value: unknown): unknown {
@@ -222,7 +225,7 @@ function addStringSecretFindings(args: {
     }
   }
 
-  if (BEARER_RE.test(value) || value.search(INLINE_SECRET_RE) !== -1) {
+  if (BEARER_RE.test(value) || hasInlineSecretToken(value)) {
     inlineSecretKeys.add(location);
   }
   BEARER_RE.lastIndex = 0;

@@ -33,6 +33,8 @@ test("inventory consolidates skills, instructions, and MCP auth metadata without
               "https://example.com/mcp?token=abcdef0123456789",
               ...fakeClaudeOAuthTokens,
               claudeOAuthPrefixOnly,
+              `Bearer ${fakeClaudeOAuthTokens[1]}`,
+              `--header=Authorization%3A${fakeClaudeOAuthTokens[0]}`,
             ],
             env: {
               GITHUB_TOKEN: "github_pat_1234567890abcdef",
@@ -82,10 +84,14 @@ test("inventory consolidates skills, instructions, and MCP auth metadata without
     "<redacted>",
     "<redacted>",
     claudeOAuthPrefixOnly,
+    "Bearer <redacted>",
+    "--header=Authorization%3A<redacted>",
   ]);
   expect(github?.auth.inlineSecretKeys).toContain("args[4]");
   expect(github?.auth.inlineSecretKeys).toContain("args[5]");
   expect(github?.auth.inlineSecretKeys).not.toContain("args[6]");
+  expect(github?.auth.inlineSecretKeys).toContain("args[7]");
+  expect(github?.auth.inlineSecretKeys).toContain("args[8]");
   expect(inventory.mcpCapabilities).toHaveLength(1);
   expect(inventory.mcpCapabilities[0]?.preferred.name).toBe("github");
 });

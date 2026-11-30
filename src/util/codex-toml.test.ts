@@ -20,3 +20,11 @@ test("Codex TOML sanitizers mask whole Anthropic literals", () => {
   expect(sanitizeCodexTomlMcpText(input)).toBe(expected);
   expect(sanitizeCodexTomlForAudit(input)).toBe(expected);
 });
+
+test("Codex TOML masks adjacent Anthropic tokens before generic secret formats", () => {
+  const input = `args = ["ENV_${fakeClaudeOAuthTokens[0]}", "${"sk-".concat("FAKELEGACY00", fakeClaudeOAuthTokens[1])}"]`;
+  const expected = 'args = ["ENV_<redacted>", "<redacted><redacted>"]';
+
+  expect(sanitizeCodexTomlMcpText(input)).toBe(expected);
+  expect(sanitizeCodexTomlForAudit(input)).toBe(expected);
+});

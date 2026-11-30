@@ -1692,6 +1692,7 @@ ghs_APP_ID.${"a".repeat(240)}.${"b".repeat(240)}
         "docs/aws-token.md": "# Secret\n\nAKIAIOSFODNN7EXAMPLE\n",
         "docs/anthropic-oat01.md": `# Secret\n\n${fakeClaudeOAuthTokens[0]}\n`,
         "docs/anthropic-oat02.md": `# Secret\n\n${fakeClaudeOAuthTokens[1]}\n`,
+        "docs/anthropic-encoded-header.md": `# Secret\n\nhttps://example.com/mcp?h=Bearer%20${fakeClaudeOAuthTokens[1]}\n`,
         "docs/anthropic-prefix.md": `# Prefix\n\n${claudeOAuthPrefixOnly}\n`,
         "docs/oversized.md": `# Oversized\n\n${"a".repeat(1024 * 1024)}\n`,
       },
@@ -1770,6 +1771,7 @@ ghs_APP_ID.${"a".repeat(240)}.${"b".repeat(240)}
       "docs/aws-token.md",
       "docs/anthropic-oat01.md",
       "docs/anthropic-oat02.md",
+      "docs/anthropic-encoded-header.md",
     ]) {
       await expect(
         planProjectEnrollment({

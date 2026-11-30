@@ -16,7 +16,7 @@ import {
   sanitizeCodexTomlMcpText,
 } from "../util/codex-toml";
 import { parseJsonLenient } from "../util/json";
-import { INLINE_SECRET_RE } from "../util/secret-patterns";
+import { redactInlineSecretTokens } from "../util/secret-patterns";
 import {
   type AuditEvaluation,
   auditedRootsFromScan,
@@ -71,7 +71,7 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 const SECRET_KEY_RE = /(TOKEN|KEY|SECRET|PASSWORD|PASS|BEARER)/i;
 
 function redactPossibleSecrets(value: string): string {
-  return value.replace(INLINE_SECRET_RE, "<redacted>");
+  return redactInlineSecretTokens(value);
 }
 
 function sanitizeEnvAssignments(text: string): string {

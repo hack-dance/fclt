@@ -111,25 +111,25 @@ test("static audit masks whole Claude OAuth tokens in structured MCP findings", 
     join(home, ".ai", "mcp", "mcp.json"),
     JSON.stringify({
       mcpServers: {
-        test: {
-          command: `/tmp/${oat01}`,
-          url: `http://example.com/mcp?value=${oat02}`,
+        local: { command: `/tmp/${oat01}` },
+        remote: {
+          type: "http",
+          url: `http://example.com/mcp?h=Bearer%20${oat02}`,
         },
       },
     })
   );
 
   const report = await runStaticAudit({ argv: [], homeDir: home, cwd: home });
-  const findings = report.results.find(
-    (result) => result.type === "mcp" && result.item === "test"
-  )?.findings;
+  const findings = report.results
+    .filter((result) => result.type === "mcp")
+    .flatMap((result) => result.findings);
   expect(
-    findings?.find((finding) => finding.ruleId === "mcp-command-tmp")?.evidence
+    findings.find((finding) => finding.ruleId === "mcp-command-tmp")?.evidence
   ).toBe("/tmp/sk-<redacted>");
   expect(
-    findings?.find((finding) => finding.ruleId === "mcp-url-non-https")
-      ?.evidence
-  ).toBe("http://example.com/mcp?value=sk-<redacted>");
+    findings.find((finding) => finding.ruleId === "mcp-url-non-https")?.evidence
+  ).toBe("http://example.com/mcp?h=Bearer%20sk-<redacted>");
 });
 
 test("static audit ignores MCP placeholders and env indirection", async () => {
