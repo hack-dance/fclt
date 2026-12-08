@@ -1414,10 +1414,11 @@ describe("ai CLI", () => {
       "Promote this pattern globally.",
       "--asset",
       "instruction:TESTING",
-      "--project",
+      "--root",
+      rootDir,
       ...proposalEvidenceArgs("promote-cli"),
     ]);
-    await aiCommand(["evolve", "propose", "--project"]);
+    await aiCommand(["evolve", "propose", "--root", rootDir]);
 
     const promoteOut = await captureConsole(async () => {
       await aiCommand([
@@ -1426,7 +1427,8 @@ describe("ai CLI", () => {
         "EV-20260101-00000001",
         "--to",
         "global",
-        "--project",
+        "--root",
+        rootDir,
       ]);
     });
     expect(promoteOut.errors).toEqual([]);

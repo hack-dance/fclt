@@ -29,13 +29,13 @@ reports were requested.
 Writeback commands resolve linked Git worktrees to the canonical enrolled checkout.
 Automatic project routing requires a validated checkout relationship and the same
 Git common directory. Matching `origin` URLs are discovery metadata and project
-labels, not permission to use another checkout's store. Independent clones use the
-global fallback unless an explicit destination is selected with `--root`.
-Without active enrollment, a Git repo uses the global store and adds a
-`project:<remote-or-repo-name-and-path-hash>` tag; it does not create a project store.
-An explicit `--project` fallback warns with the destination and tag. Bare-repo
-worktrees and worktrees without a usable main checkout also use this fallback.
-Fallback `--asset` selectors must resolve in the global graph; unindexed repository
+labels, not permission to use another checkout's store. `--project` refuses when
+no enrolled containing project resolves.
+In a worktree, pass `--root <repo>/.ai` for project writebacks and check the destination before you write.
+
+With implicit scope, an unenrolled Git repo uses the global store and tags new
+writebacks with `project:<remote-or-repo-name-and-path-hash>`. Global
+`--asset` selectors must resolve in the global graph; unindexed repository
 files are rejected. Omit `--asset` to record a tagged observation without a target.
 Global evolution never treats `@project/` references as global files.
 Keep sensitive project details out of global records. Explicit `--global`, `--root`,

@@ -1722,7 +1722,16 @@ test("project doctor accepts loop skills inherited from the global root", async 
     );
     expect(await projectSetup.exited).toBe(0);
     const projectReviewSetup = Bun.spawn(
-      ["bun", "run", cliEntry, "ai", "review", "init", "--project"],
+      [
+        "bun",
+        "run",
+        cliEntry,
+        "ai",
+        "review",
+        "init",
+        "--root",
+        join(repo, ".ai"),
+      ],
       {
         cwd: repo,
         env,
@@ -1730,7 +1739,12 @@ test("project doctor accepts loop skills inherited from the global root", async 
         stderr: "pipe",
       }
     );
-    expect(await projectReviewSetup.exited).toBe(0);
+    const [reviewSetupCode, reviewSetupError] = await Promise.all([
+      projectReviewSetup.exited,
+      new Response(projectReviewSetup.stderr).text(),
+    ]);
+    expect(reviewSetupError).toBe("");
+    expect(reviewSetupCode).toBe(0);
 
     await Promise.all([
       rm(join(repo, ".ai", "skills", "fclt-writeback"), {
