@@ -1,5 +1,14 @@
 import { dirname, join, resolve } from "node:path";
 
+export const GIT_READ_CONFIG_ARGS = [
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  process.platform === "win32"
+    ? "core.hooksPath=NUL"
+    : "core.hooksPath=/dev/null",
+] as const;
+
 const LOCAL_GIT_ENVIRONMENT_NAMES = new Set([
   "GIT_ALTERNATE_OBJECT_DIRECTORIES",
   "GIT_CEILING_DIRECTORIES",

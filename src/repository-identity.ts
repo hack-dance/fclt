@@ -19,7 +19,10 @@ import {
   relative,
   resolve,
 } from "node:path";
-import { withoutLocalGitEnvironment } from "./util/git-environment";
+import {
+  GIT_READ_CONFIG_ARGS,
+  withoutLocalGitEnvironment,
+} from "./util/git-environment";
 
 const SCP_REMOTE_RE = /^([^@/\s]+@)?([^:/\s]+):(.+)$/;
 const GIT_PROTOCOL_PREFIX_RE = /^git\+/;
@@ -459,15 +462,19 @@ export function repositoryExecutionIdentity(
 }
 
 function readGit(projectRoot: string, argv: string[]): string | null {
-  const result = spawnSync("git", ["-C", projectRoot, ...argv], {
-    encoding: "utf8",
-    env: {
-      ...withoutLocalGitEnvironment(process.env),
-      GIT_OPTIONAL_LOCKS: "0",
-    },
-    stdio: ["ignore", "pipe", "ignore"],
-    timeout: 5000,
-  });
+  const result = spawnSync(
+    "git",
+    [...GIT_READ_CONFIG_ARGS, "-C", projectRoot, ...argv],
+    {
+      encoding: "utf8",
+      env: {
+        ...withoutLocalGitEnvironment(process.env),
+        GIT_OPTIONAL_LOCKS: "0",
+      },
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 5000,
+    }
+  );
   if (result.status !== 0 || typeof result.stdout !== "string") {
     return null;
   }

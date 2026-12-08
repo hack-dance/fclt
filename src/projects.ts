@@ -55,7 +55,10 @@ import {
   repositoryIdentityAliasForPrimary,
   repositoryIdentityFromGitFacts,
 } from "./repository-identity";
-import { withoutLocalGitEnvironment } from "./util/git-environment";
+import {
+  GIT_READ_CONFIG_ARGS,
+  withoutLocalGitEnvironment,
+} from "./util/git-environment";
 import { ANTHROPIC_TOKEN_RE } from "./util/secret-patterns";
 
 const DEFAULT_MAX_VISITS = 10_000;
@@ -451,7 +454,7 @@ async function runGit(args: {
 }): Promise<GitCommandResult> {
   const gitBinary = Bun.which("git") ?? "/usr/bin/git";
   const proc = Bun.spawn({
-    cmd: [gitBinary, ...args.argv],
+    cmd: [gitBinary, ...GIT_READ_CONFIG_ARGS, ...args.argv],
     cwd: args.cwd,
     env: {
       ...withoutLocalGitEnvironment(),

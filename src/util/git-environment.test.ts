@@ -1,10 +1,59 @@
 import { describe, expect, it } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { runFixtureGit } from "../../test/git-fixture";
 import {
+  GIT_READ_CONFIG_ARGS,
   gitEnvironmentForRepository,
   withoutLocalGitEnvironment,
 } from "./git-environment";
 
 describe("git subprocess environment", () => {
+  it("overrides repository config for inspection commands", async () => {
+    const root = await mkdtemp(join(tmpdir(), "fclt-git-config-"));
+    try {
+      const repoDir = join(root, "repo");
+      const homeDir = join(root, "home");
+      const git = (...argv: string[]) =>
+        runFixtureGit({ argv, repoDir, homeDir });
+      await git("init", "-q", "--template=", repoDir);
+      await git(
+        "-C",
+        repoDir,
+        "config",
+        "--local",
+        "core.fsmonitor",
+        "./unused-monitor"
+      );
+      await git(
+        "-C",
+        repoDir,
+        "config",
+        "--local",
+        "core.hooksPath",
+        "./unused-hooks"
+      );
+      const inspect = (key: string) =>
+        git(...GIT_READ_CONFIG_ARGS, "-C", repoDir, "config", "--get", key);
+      expect(await inspect("core.fsmonitor")).toBe("false");
+      expect(await inspect("core.hooksPath")).toBe(
+        process.platform === "win32" ? "NUL" : "/dev/null"
+      );
+      expect(
+        await git(
+          ...GIT_READ_CONFIG_ARGS,
+          "-C",
+          repoDir,
+          "status",
+          "--porcelain"
+        )
+      ).toBe("");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("removes repository pointers and inline config while preserving credentials", () => {
     const env = withoutLocalGitEnvironment({
       PATH: "/usr/bin",

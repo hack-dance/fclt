@@ -87,6 +87,7 @@ import {
 import { canonicalProjectRoot } from "./repository-identity";
 import { validateSnippetMarkerName } from "./snippets";
 import { loadSourceTrustState, type SourceTrustLevel } from "./source-trust";
+import { GIT_READ_CONFIG_ARGS } from "./util/git-environment";
 import { parseJsonLenient } from "./util/json";
 
 const REMOTE_STATE_VERSION = 1;
@@ -848,7 +849,7 @@ function runGitCommand(
   args: string[]
 ): { stdout: string; status: number } | null {
   try {
-    const result = spawnSync("git", args, {
+    const result = spawnSync("git", [...GIT_READ_CONFIG_ARGS, ...args], {
       cwd,
       encoding: "utf8",
       maxBuffer: 1_000_000,

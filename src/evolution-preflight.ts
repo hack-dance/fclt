@@ -32,7 +32,10 @@ import {
   loadReconciliationConfig,
   selectReconciliationSources,
 } from "./reconciliation-config";
-import { withoutLocalGitEnvironment } from "./util/git-environment";
+import {
+  GIT_READ_CONFIG_ARGS,
+  withoutLocalGitEnvironment,
+} from "./util/git-environment";
 
 const GIT_TIMEOUT_MS = 5000;
 const REVIEW_INIT_HINT_RE = /\s*Run fclt ai review init\.?/;
@@ -45,7 +48,7 @@ export interface WorktreeClassification {
 }
 
 function runGitProbe(argv: string[]) {
-  return spawnSync("git", argv, {
+  return spawnSync("git", [...GIT_READ_CONFIG_ARGS, ...argv], {
     encoding: "utf8",
     env: {
       ...withoutLocalGitEnvironment(process.env),
