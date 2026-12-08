@@ -280,7 +280,14 @@ it.each([
   const args = await fixture({ enroll: false, remote });
   // A copied .ai directory does not establish enrollment.
   await Bun.write(join(args.primary, ".ai", "config.toml"), "version = 1\n");
-  for (const scope of [[], ["--project"]]) {
+  const refused = await cliResult({
+    ...args,
+    cwd: args.primary,
+    argv: [...addArgs, "--project"],
+  });
+  expect(refused.code).not.toBe(0);
+  expect(refused.stderr).toContain("Refusing --project");
+  for (const scope of [[]]) {
     const record = JSON.parse(
       await cli({
         ...args,
@@ -472,8 +479,15 @@ it.each([
     await args.git(attacker, "init", "-q");
     await args.git(attacker, "remote", "add", "origin", origin);
   }
+  const refused = await cliResult({
+    ...args,
+    cwd: attacker,
+    argv: [...addArgs, "--project"],
+  });
+  expect(refused.code).not.toBe(0);
+  expect(refused.stderr).toContain("Refusing --project");
   const record = JSON.parse(
-    await cli({ ...args, cwd: attacker, argv: [...addArgs, "--project"] })
+    await cli({ ...args, cwd: attacker, argv: addArgs })
   ) as AiWritebackRecord;
   expect(record.scope).toBe("global");
   expect(record.projectRoot).toBeUndefined();
@@ -805,18 +819,68 @@ it("uses the same writeback, evolution, and review roots from a linked worktree"
   expect(status.configPath).toBe(join(args.rootDir, "reconciliation.json"));
 });
 
-it("warns when explicit project scope falls back to the global destination", async () => {
+it.each([
+  "worktree",
+  "subfolder",
+] as const)("files --project writebacks from a %s into the containing project", async (where) => {
+  const args = await fixture();
+  let cwd = args.linked;
+  if (where === "subfolder") {
+    cwd = join(args.primary, "nested", "deeper");
+    await mkdir(cwd, { recursive: true });
+  }
+  const record = JSON.parse(
+    await cli({ ...args, cwd, argv: [...addArgs, "--project"] })
+  ) as AiWritebackRecord;
+  expect(record.scope).toBe("project");
+  expect(record.projectRoot).toBe(args.primary);
+  expect(
+    JSON.parse(
+      await cli({ ...args, cwd: args.primary, argv: ["list", "--project"] })
+    )
+  ).toEqual([record]);
+});
+
+it.each([
+  "primary",
+  "linked",
+] as const)("refuses --project add when no containing project is enrolled (%s)", async (where) => {
+  const args = await fixture({ enroll: false });
+  const result = await cliResult({
+    ...args,
+    cwd: args[where],
+    argv: [...addArgs, "--project"],
+  });
+  expect(result.code).not.toBe(0);
+  expect(result.stdout).toBe("");
+  expect(result.stderr).toContain(
+    "Refusing --project: no enrolled containing project was found"
+  );
+  expect(result.stderr).toContain(
+    "will not fall back to the global destination"
+  );
+  expect(result.stderr).toContain("--root <repo>/.ai");
+  expect(result.stderr).toContain("fclt project init");
+  expect(result.stderr).toContain(
+    "Worktrees and subfolders file into their containing project"
+  );
+  expect(result.stderr).not.toContain("Using global destination");
+  expect(
+    await readdir(join(args.homeDir, ".ai", "writebacks")).catch(() => [])
+  ).toEqual([]);
+});
+
+it("still warns when a read-only --project command falls back to global", async () => {
   const args = await fixture({ enroll: false });
   const result = await cliResult({
     ...args,
     cwd: args.primary,
-    argv: [...addArgs, "--project"],
+    argv: ["list", "--project"],
   });
   expect(result.code).toBe(0);
   expect(result.stderr).toContain(
     `Using global destination ${join(args.homeDir, ".ai")} with tag project:example.invalid/team/repo`
   );
-  expect(JSON.parse(result.stdout).scope).toBe("global");
 });
 
 it("keeps CLI test state isolated from inherited FACULT overrides", async () => {
@@ -971,8 +1035,15 @@ it("falls back globally for a worktree backed by a bare repository", async () =>
   });
   await args.git(bare, "remote", "set-url", "origin", origin);
   await args.git(bare, "worktree", "add", "--detach", worktree);
+  const refused = await cliResult({
+    ...args,
+    cwd: worktree,
+    argv: [...addArgs, "--project"],
+  });
+  expect(refused.code).not.toBe(0);
+  expect(refused.stderr).toContain("Refusing --project");
   const record = JSON.parse(
-    await cli({ ...args, cwd: worktree, argv: [...addArgs, "--project"] })
+    await cli({ ...args, cwd: worktree, argv: addArgs })
   ) as AiWritebackRecord;
   expect(record.scope).toBe("global");
   expect(record.tags).toContain("project:example.invalid/team/repo");
@@ -1106,10 +1177,8 @@ it.each([
     argv: [...addArgs, "--project"],
   });
   if (state === "missing") {
-    expect(result.code).toBe(0);
-    const record = JSON.parse(result.stdout) as AiWritebackRecord;
-    expect(record.scope).toBe("global");
-    expect(record.tags).toContain("project:example.invalid/team/repo");
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain("Refusing --project");
     const plan = await planProjectEnrollment({
       projectRoot: args.primary,
       homeDir: args.homeDir,

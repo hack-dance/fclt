@@ -4920,6 +4920,7 @@ async function writebackCommand(
         rootArg: parsed.rootArg,
         scope: parsed.scope,
         cwd: process.cwd(),
+        refuseGlobalFallback: sub === "add",
       }));
     const { rootDir, projectTag } = resolvedContext;
     if (!context) {
@@ -5470,6 +5471,7 @@ export async function aiCommand(
         rootArg: parsed.rootArg,
         scope: parsed.scope,
         cwd: process.cwd(),
+        refuseGlobalFallback: sub === "writeback" && parsed.argv[0] === "add",
       });
       const { rootDir } = resolvedContext;
       const scope = resolveCliContextScope({
