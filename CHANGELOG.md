@@ -1,3 +1,10 @@
+## [2.35.4](https://github.com/hack-dance/fclt/compare/v2.35.3...v2.35.4) (2026-12-08)
+
+### Bug Fixes
+
+* **ai:** refuse project scope without an enrolled checkout ([f9d7899](https://github.com/hack-dance/fclt/commit/f9d78997c6e6d4839b3e4b7c497f79c28a0c3242))
+* harden project Git inspection commands ([2872e98](https://github.com/hack-dance/fclt/commit/2872e98434b50bebc8246130dd2a54ae65e5218d))
+
 ## Unreleased
 
 ### Bug Fixes
