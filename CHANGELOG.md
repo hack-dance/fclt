@@ -1,3 +1,9 @@
+## [2.35.3](https://github.com/hack-dance/fclt/compare/v2.35.2...v2.35.3) (2026-12-08)
+
+### Bug Fixes
+
+* **ai:** refuse --project writeback add without a containing enrolled project ([5e48195](https://github.com/hack-dance/fclt/commit/5e481959af82308a0d44881a98e3d6e6600a4417))
+
 ## [2.35.2](https://github.com/hack-dance/fclt/compare/v2.35.1...v2.35.2) (2026-11-23)
 
 ### Bug Fixes
