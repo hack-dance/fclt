@@ -3,6 +3,7 @@
 ### Bug Fixes
 
 * **ai:** refuse explicit project scope for writeback, evolve, and review when no enrolled containing project resolves.
+  Use `--root` for standalone `.ai` directories outside Git.
 
 ## [2.35.3](https://github.com/hack-dance/fclt/compare/v2.35.2...v2.35.3) (2026-12-08)
 

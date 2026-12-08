@@ -465,6 +465,7 @@ A separate nested Git repo needs its own enrollment. If no project resolves,
 the command exits non-zero without accessing the global store. Pass
 `--root <repo>/.ai` to select an explicit destination, or run
 `fclt project init` to preview enrollment of the containing checkout.
+For a standalone `.ai` directory outside Git, pass its path to `--root`.
 
 Use global scope for shared doctrine, reusable skills, shared agents, or cross-project capability gaps.
 
