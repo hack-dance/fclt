@@ -87,7 +87,10 @@ import {
   normalizeWritebackArrays,
   writebackWarnings,
 } from "./writeback-arrays";
-import { resolveWritebackContext } from "./writeback-context";
+import {
+  ProjectFallbackRefusal,
+  resolveWritebackContext,
+} from "./writeback-context";
 import {
   type PublishResult,
   publishReviewArtifacts,
@@ -4127,8 +4130,15 @@ Usage:
   fclt ai evolve <assess|propose|list|show|draft|review|accept|reject|supersede|apply|verify> [args...]
   fclt ai review <init|status|sources|reconcile> [args...]
   fclt ai loop <enable|disable|status|report|activity|history|resolve|decide|run> [args...]
+
+${aiProjectScopeHelp}
 `;
 }
+
+const aiProjectScopeHelp = `For writeback, evolve, and review, --project exits before opening the global
+store if no enrolled project resolves. Worktrees and subfolders resolve to the
+enrolled main checkout. Pass --root <repo>/.ai to select a destination explicitly,
+or run fclt project init from the containing checkout.`;
 
 function loopHelp(): string {
   return `fclt ai loop
@@ -4167,6 +4177,8 @@ Usage:
 Reconciliation reads configured sources and writes machine-local cursors plus a
 human-readable review artifact. It never mutates external sources or applies a
 proposal.
+
+${aiProjectScopeHelp}
 `;
 }
 
@@ -4199,6 +4211,8 @@ push succeeds.
 
 Temporary roots and alternate homes are refused on add. Use --allow-ephemeral or
 FCLT_ALLOW_EPHEMERAL_AI_PATHS=1 for intentional temporary work.
+
+${aiProjectScopeHelp}
 `;
 }
 
@@ -4221,6 +4235,8 @@ Usage:
 
 Temporary roots and alternate homes are excluded from assess and refused on creation.
 Use --allow-ephemeral or FCLT_ALLOW_EPHEMERAL_AI_PATHS=1 for intentional temporary work.
+
+${aiProjectScopeHelp}
 `;
 }
 
@@ -4920,7 +4936,6 @@ async function writebackCommand(
         rootArg: parsed.rootArg,
         scope: parsed.scope,
         cwd: process.cwd(),
-        refuseGlobalFallback: sub === "add",
       }));
     const { rootDir, projectTag } = resolvedContext;
     if (!context) {
@@ -5471,7 +5486,6 @@ export async function aiCommand(
         rootArg: parsed.rootArg,
         scope: parsed.scope,
         cwd: process.cwd(),
-        refuseGlobalFallback: sub === "writeback" && parsed.argv[0] === "add",
       });
       const { rootDir } = resolvedContext;
       const scope = resolveCliContextScope({
@@ -5488,6 +5502,11 @@ export async function aiCommand(
       );
       return;
     } catch (error) {
+      if (error instanceof ProjectFallbackRefusal) {
+        console.error(error.message);
+        process.exitCode = 1;
+        return;
+      }
       if (
         sub !== "loop" ||
         !rest.includes("--json") ||

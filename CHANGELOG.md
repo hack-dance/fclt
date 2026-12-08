@@ -1,3 +1,9 @@
+## Unreleased
+
+### Bug Fixes
+
+* **ai:** refuse explicit project scope for writeback, evolve, and review when no enrolled containing project resolves.
+
 ## [2.35.3](https://github.com/hack-dance/fclt/compare/v2.35.2...v2.35.3) (2026-12-08)
 
 ### Bug Fixes

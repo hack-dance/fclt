@@ -156,7 +156,7 @@ async function cliResult(args: {
   argv: string[];
   environmentRoot?: string;
   environmentScope?: string;
-  namespace?: "writeback" | "evolve" | "review" | "unknown";
+  namespace?: "writeback" | "evolve" | "review" | "reconcile" | "unknown";
   json?: boolean;
   gitEnvironment?: Record<string, string>;
 }) {
@@ -492,21 +492,22 @@ it.each([
   expect(record.scope).toBe("global");
   expect(record.projectRoot).toBeUndefined();
   expect(record.tags).toContain("project:example.invalid/team/repo");
-  const proposals = JSON.parse(
-    await cli({
+  expect(
+    await cliResult({
       ...args,
       cwd: attacker,
       namespace: "evolve",
       argv: ["propose", "--project"],
     })
-  );
-  expect(proposals).toEqual([]);
-  await cli({
-    ...args,
-    cwd: attacker,
-    namespace: "review",
-    argv: ["init", "--force", "--project"],
-  });
+  ).toEqual(refused);
+  expect(
+    await cliResult({
+      ...args,
+      cwd: attacker,
+      namespace: "review",
+      argv: ["init", "--force", "--project"],
+    })
+  ).toEqual(refused);
   expect(await readFile(queuePath, "utf8")).toBe(beforeQueue);
   expect(await readdir(proposalDir)).toEqual(beforeProposals);
   expect(await readFile(configPath, "utf8")).toBe(beforeConfig);
@@ -790,12 +791,23 @@ it.each([
   expect(await Bun.file(join(outside, "NEW.md")).exists()).toBe(false);
 });
 
-it("uses the same writeback, evolution, and review roots from a linked worktree", async () => {
+it.each([
+  "worktree",
+  "subfolder",
+])("uses the enrolled project for writeback, evolution, and review from a %s", async (where) => {
   const args = await fixture();
-  const cwd = args.linked;
+  const cwd = where === "worktree" ? args.linked : join(args.primary, "nested");
+  await mkdir(cwd, { recursive: true });
   const record = JSON.parse(
-    await cli({ ...args, cwd, argv: [...addArgs, "--asset", "AGENTS.md"] })
+    await cli({
+      ...args,
+      cwd: args.primary,
+      argv: [...addArgs, "--asset", "AGENTS.md"],
+    })
   ) as AiWritebackRecord;
+  expect(
+    JSON.parse(await cli({ ...args, cwd, argv: ["list", "--project"] }))
+  ).toEqual([record]);
   const proposals = JSON.parse(
     await cli({
       ...args,
@@ -814,7 +826,12 @@ it("uses the same writeback, evolution, and review roots from a linked worktree"
     argv: ["draft", proposals[0]?.id ?? ""],
   });
   const status = JSON.parse(
-    await cli({ ...args, cwd, namespace: "review", argv: ["status"] })
+    await cli({
+      ...args,
+      cwd,
+      namespace: "review",
+      argv: ["status", "--project"],
+    })
   ) as { configPath: string };
   expect(status.configPath).toBe(join(args.rootDir, "reconciliation.json"));
 });
@@ -870,17 +887,59 @@ it.each([
   ).toEqual([]);
 });
 
-it("still warns when a read-only --project command falls back to global", async () => {
-  const args = await fixture({ enroll: false });
-  const result = await cliResult({
+it.each([
+  "primary",
+  "linked",
+  "nested repo",
+  "outside Git",
+] as const)("refuses all writeback, evolve, and review entry points without an enrolled project (%s)", async (where) => {
+  const args = await fixture({ enroll: where === "nested repo" });
+  let cwd: string = args.primary;
+  if (where === "linked") {
+    cwd = args.linked;
+  } else if (where === "nested repo") {
+    cwd = join(args.primary, "nested");
+    await mkdir(cwd);
+    await args.git(cwd, "init", "-q");
+  } else if (where === "outside Git") {
+    cwd = join(args.homeDir, "standalone");
+    await mkdir(join(cwd, ".ai"), { recursive: true });
+    await Bun.write(join(cwd, ".ai", "config.toml"), "");
+  }
+
+  const globalRecord = JSON.parse(
+    await cli({ ...args, cwd, argv: [...addArgs, "--global"] })
+  ) as AiWritebackRecord;
+  expect(globalRecord.scope).toBe("global");
+  const refusal = await cliResult({
     ...args,
-    cwd: args.primary,
-    argv: ["list", "--project"],
+    cwd,
+    argv: [...addArgs, "--project"],
   });
-  expect(result.code).toBe(0);
-  expect(result.stderr).toContain(
-    `Using global destination ${join(args.homeDir, ".ai")} with tag project:example.invalid/team/repo`
+  expect(refusal.code).toBe(1);
+  expect(refusal.stdout).toBe("");
+  expect(refusal.stderr.trim().split("\n")).toHaveLength(3);
+  expect(refusal.stderr).toContain(
+    "will not fall back to the global destination"
   );
+  expect(refusal.stderr).toContain("--root <repo>/.ai");
+  expect(refusal.stderr).toContain("fclt project init");
+  expect(refusal.stderr).toContain("git common-dir");
+
+  for (const [namespace, ...argv] of [
+    ["writeback", "list"],
+    ["writeback", "publish", "--dry-run"],
+    ["evolve", "propose"],
+    ["review", "status"],
+    ["reconcile", "--since", "2026-01-01"],
+  ] as const) {
+    expect(
+      await cliResult({ ...args, cwd, namespace, argv: [...argv, "--project"] })
+    ).toEqual(refusal);
+  }
+  expect(
+    JSON.parse(await cli({ ...args, cwd, argv: ["list", "--global"] }))
+  ).toEqual([globalRecord]);
 });
 
 it("keeps CLI test state isolated from inherited FACULT overrides", async () => {

@@ -458,6 +458,14 @@ Use the smallest kind that solves the repeated problem.
 
 Use project scope for repo-specific tooling, tests, architecture, and workflows.
 
+For `fclt ai writeback`, `fclt ai evolve`, and `fclt ai review`, `--project`
+requires an enrolled containing project. A linked Git worktree or subfolder
+resolves to the enrolled primary checkout through Git's common directory.
+A separate nested Git repo needs its own enrollment. If no project resolves,
+the command exits non-zero without accessing the global store. Pass
+`--root <repo>/.ai` to select an explicit destination, or run
+`fclt project init` to preview enrollment of the containing checkout.
+
 Use global scope for shared doctrine, reusable skills, shared agents, or cross-project capability gaps.
 
 Promote project proposals to global only after repeated reuse:
