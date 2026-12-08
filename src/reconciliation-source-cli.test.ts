@@ -93,12 +93,19 @@ it.skipIf(process.platform === "win32")(
       `#!/bin/sh
 printf '%s\\n' "$*" >> "$FCLT_SOURCE_GIT_LOG"
 if [ "$FCLT_SOURCE_GIT_UNAVAILABLE" = 1 ]; then exit 127; fi
-if [ "$1" != -C ]; then exit 73; fi
-case "$3" in
-  rev-parse) ;;
-  config) if [ "$4" != --get ] || [ "$5" != core.worktree ]; then exit 73; fi ;;
-  *) exit 73 ;;
-esac
+check_read_args() {
+  [ "$#" -ge 7 ] || return 73
+  [ "$1" = -c ] && [ "$2" = core.fsmonitor=false ] &&
+    [ "$3" = -c ] && [ "$4" = core.hooksPath=/dev/null ] || return 73
+  shift 4
+  [ "$1" = -C ] || return 73
+  case "$3" in
+    rev-parse) ;;
+    config) [ "$4" = --get ] && [ "$5" = core.worktree ] || return 73 ;;
+    *) return 73 ;;
+  esac
+}
+check_read_args "$@" || exit 73
 exec "$FCLT_SOURCE_REAL_GIT" "$@"
 `
     );

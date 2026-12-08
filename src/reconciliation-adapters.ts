@@ -20,6 +20,7 @@ import type {
   SourceRecord,
   WritebackSourceConfig,
 } from "./reconciliation-types";
+import { GIT_READ_CONFIG_ARGS } from "./util/git-environment";
 import { ANTHROPIC_TOKENS_RE } from "./util/secret-patterns";
 import { normalizeWritebackArrays } from "./writeback-arrays";
 import {
@@ -455,7 +456,7 @@ function safeGitEnvironment(projectRoot: string): Record<string, string> {
 
 async function runGit(args: string[], cwd: string): Promise<string> {
   const proc = Bun.spawn({
-    cmd: [Bun.which("git") ?? "/usr/bin/git", ...args],
+    cmd: [Bun.which("git") ?? "/usr/bin/git", ...GIT_READ_CONFIG_ARGS, ...args],
     cwd,
     env: safeGitEnvironment(cwd),
     stdout: "pipe",
@@ -476,6 +477,7 @@ async function gitRefExists(ref: string, cwd: string): Promise<boolean> {
   const proc = Bun.spawn({
     cmd: [
       Bun.which("git") ?? "/usr/bin/git",
+      ...GIT_READ_CONFIG_ARGS,
       "rev-parse",
       "--verify",
       "--quiet",
@@ -596,6 +598,7 @@ async function gitIsAncestor(args: {
   const verify = Bun.spawn({
     cmd: [
       Bun.which("git") ?? "/usr/bin/git",
+      ...GIT_READ_CONFIG_ARGS,
       "rev-parse",
       "--verify",
       "--quiet",
@@ -612,6 +615,7 @@ async function gitIsAncestor(args: {
   const proc = Bun.spawn({
     cmd: [
       Bun.which("git") ?? "/usr/bin/git",
+      ...GIT_READ_CONFIG_ARGS,
       "merge-base",
       "--is-ancestor",
       args.commit,

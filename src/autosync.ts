@@ -35,7 +35,10 @@ import {
   projectRootFromAiRoot,
   withFacultRootScope,
 } from "./paths";
-import { gitEnvironmentForRepository } from "./util/git-environment";
+import {
+  GIT_READ_CONFIG_ARGS,
+  gitEnvironmentForRepository,
+} from "./util/git-environment";
 
 const AUTOSYNC_VERSION = 1 as const;
 const DEFAULT_DEBOUNCE_MS = 1500;
@@ -914,15 +917,18 @@ function gitCommitMessage(config: AutosyncServiceConfig): string {
 }
 
 async function gitHasWorktreeChanges(repoDir: string): Promise<boolean> {
-  const result = await runCommand(["git", "status", "--porcelain"], {
-    cwd: repoDir,
-  });
+  const result = await runCommand(
+    ["git", ...GIT_READ_CONFIG_ARGS, "status", "--porcelain"],
+    {
+      cwd: repoDir,
+    }
+  );
   return result.exitCode === 0 && result.stdout.trim().length > 0;
 }
 
 async function gitCurrentBranch(repoDir: string): Promise<string | null> {
   const result = await runCommand(
-    ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+    ["git", ...GIT_READ_CONFIG_ARGS, "rev-parse", "--abbrev-ref", "HEAD"],
     { cwd: repoDir }
   );
   if (result.exitCode !== 0) {
@@ -933,9 +939,12 @@ async function gitCurrentBranch(repoDir: string): Promise<string | null> {
 }
 
 async function gitHead(repoDir: string): Promise<string | null> {
-  const result = await runCommand(["git", "rev-parse", "HEAD"], {
-    cwd: repoDir,
-  });
+  const result = await runCommand(
+    ["git", ...GIT_READ_CONFIG_ARGS, "rev-parse", "HEAD"],
+    {
+      cwd: repoDir,
+    }
+  );
   return result.exitCode === 0 ? result.stdout.trim() : null;
 }
 
@@ -1472,9 +1481,12 @@ async function gitListTrackedPaths(
   repoDir: string,
   pathValue: string
 ): Promise<string[]> {
-  const result = await runCommand(["git", "ls-files", "-z", "--", pathValue], {
-    cwd: repoDir,
-  });
+  const result = await runCommand(
+    ["git", ...GIT_READ_CONFIG_ARGS, "ls-files", "-z", "--", pathValue],
+    {
+      cwd: repoDir,
+    }
+  );
   if (result.exitCode !== 0 || !result.stdout) {
     return [];
   }
