@@ -60,6 +60,26 @@ afterEach(async () => {
 });
 
 describe("snippets CLI", () => {
+  it("shows expanded content in text and JSON and fails on missing includes", async () => {
+    const root = await makeTempDir();
+    process.env.FACULT_ROOT_DIR = root;
+    const dir = join(root, "snippets", "global");
+    await Bun.write(join(dir, "a.md"), "Read {{> global/b}}.");
+    await Bun.write(join(dir, "b.md"), "this\n");
+    const show = (...flags: string[]) =>
+      captureConsole(() => snippetsCommand(["show", "global/a", ...flags]));
+    expect((await show()).logs).toEqual(["Read this."]);
+    expect(JSON.parse((await show("--json")).logs.join(""))).toMatchObject({
+      marker: "global/a",
+      content: "Read this.",
+    });
+    await Bun.write(join(dir, "b.md"), "{{> global/c}}");
+    expect((await show()).errors).toEqual([
+      "Snippet not found: global/c (included by global/b)",
+    ]);
+    expect(process.exitCode).toBe(1);
+  });
+
   it("show accepts marker names that start with '-'", async () => {
     const root = await makeTempDir();
     await mkdir(join(root, "snippets", "global"), { recursive: true });

@@ -3,6 +3,9 @@ import { basename, dirname, join, resolve } from "node:path";
 import { facultRootDir } from "./paths";
 
 export const SNIPPET_MARKER_RE = /<!--\s*(\/?)fclty:([^>]*?)\s*-->/g;
+const INCLUDE_RE = /\{\{>([^/{}\r\n]*\/[^{}\r\n]*)\}\}/g;
+const FINAL_NEWLINE_RE = /(?:\r\n?|\n)$/;
+const MAX_INCLUDE_DEPTH = 8;
 
 const VALID_MARKER_NAME_RE = /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/;
 const WHITESPACE_RE = /\s/;
@@ -341,13 +344,17 @@ function markerToCandidates(args: {
   return out;
 }
 
-export async function findSnippet(args: {
+interface SnippetLookup {
   marker: string;
   /** Project context for implicit markers (git repo basename). */
   project?: string | null;
   /** Override canonical root (useful for tests). */
   rootDir?: string;
-}): Promise<SnippetResolution | null> {
+}
+
+export async function findSnippet(
+  args: SnippetLookup
+): Promise<SnippetResolution | null> {
   const rootDir = args.rootDir ?? facultRootDir();
   const marker = args.marker;
 
@@ -375,6 +382,60 @@ export async function findSnippet(args: {
   }
 
   return null;
+}
+
+type RenderedSnippet = SnippetResolution | { error: string };
+
+export async function renderSnippet(
+  args: SnippetLookup
+): Promise<RenderedSnippet | null> {
+  const snippet = await findSnippet(args);
+  if (!snippet) {
+    return null;
+  }
+  return expandIncludes(snippet, [], args.rootDir);
+}
+
+async function expandIncludes(
+  snippet: SnippetResolution,
+  ancestors: SnippetResolution[],
+  rootDir?: string
+): Promise<RenderedSnippet> {
+  const chain = [...ancestors, snippet];
+  if (ancestors.some((entry) => entry.path === snippet.path)) {
+    return {
+      error: `Snippet include cycle: ${chain.map((entry) => entry.marker).join(" -> ")}`,
+    };
+  }
+  let content = "";
+  let offset = 0;
+  for (const match of snippet.content.matchAll(INCLUDE_RE)) {
+    const marker = match[1]!.trim();
+    const parent = snippet.marker;
+    const invalid = validateSnippetMarkerName(marker);
+    if (invalid) {
+      return { error: `Invalid include in ${parent}: ${invalid}` };
+    }
+    if (ancestors.length >= MAX_INCLUDE_DEPTH) {
+      const next = [...chain.map((entry) => entry.marker), marker];
+      return {
+        error: `Snippet include depth exceeds ${MAX_INCLUDE_DEPTH}: ${next.join(" -> ")}`,
+      };
+    }
+    const child = await findSnippet({ marker, rootDir });
+    if (!child) {
+      return { error: `Snippet not found: ${marker} (included by ${parent})` };
+    }
+    const rendered = await expandIncludes(child, chain, rootDir);
+    if ("error" in rendered) {
+      return rendered;
+    }
+    content += snippet.content.slice(offset, match.index);
+    // Keep the surrounding line break or punctuation from the parent.
+    content += rendered.content.replace(FINAL_NEWLINE_RE, "");
+    offset = match.index + match[0].length;
+  }
+  return { ...snippet, content: content + snippet.content.slice(offset) };
 }
 
 function hasMarkers(text: string): boolean {
@@ -435,9 +496,6 @@ export async function syncFile(args: {
   const filePath = args.filePath;
   const rootDir = args.rootDir ?? facultRootDir();
 
-  const errors: string[] = [];
-  const changes: SyncChange[] = [];
-
   if (!isSafePathString(filePath)) {
     return {
       filePath,
@@ -476,98 +534,25 @@ export async function syncFile(args: {
     return { filePath, dryRun, changed: false, changes: [], errors: [] };
   }
 
-  const found = findMarkersInText(text, filePath);
-  if (found.errors.length) {
-    return {
-      filePath,
-      dryRun,
-      changed: false,
-      changes: [],
-      errors: found.errors,
-    };
+  const rendered = await renderSnippetText({
+    text,
+    filePath,
+    project: await detectProjectForFile(filePath),
+    rootDir,
+  });
+  const changed = rendered.changes.some(
+    (change) => change.status === "updated"
+  );
+  if (changed && !dryRun) {
+    await Bun.write(filePath, rendered.text);
   }
-
-  // Disallow overlapping/nested marker blocks for safety (v1).
-  let lastEnd = -1;
-  for (const p of found.pairs) {
-    if (p.open.start < lastEnd) {
-      errors.push(
-        `${filePath}:${p.open.line}: snippet markers may not be nested or overlapping (found ${p.name})`
-      );
-    }
-    lastEnd = p.close.end;
-  }
-  if (errors.length) {
-    return {
-      filePath,
-      dryRun,
-      changed: false,
-      changes: [],
-      errors,
-    };
-  }
-
-  const project = await detectProjectForFile(filePath);
-
-  type Replacement = { start: number; end: number; next: string };
-  const replacements: Replacement[] = [];
-
-  for (const pair of found.pairs) {
-    const marker = pair.name;
-    const existing = text.slice(pair.contentStart, pair.contentEnd);
-    const existingNorm = normalizeSnippetBody(existing);
-
-    const snippet = await findSnippet({
-      marker,
-      project,
-      rootDir,
-    });
-
-    if (!snippet) {
-      changes.push({ marker, status: "not-found" });
-      continue;
-    }
-
-    const snippetNorm = normalizeSnippetBody(snippet.content);
-    if (existingNorm === snippetNorm) {
-      changes.push({
-        marker,
-        status: "unchanged",
-        snippetPath: snippet.path,
-        lines: countLines(snippetNorm),
-      });
-      continue;
-    }
-
-    const injection = formatSnippetInjection(snippet.content);
-    replacements.push({
-      start: pair.contentStart,
-      end: pair.contentEnd,
-      next: injection,
-    });
-    changes.push({
-      marker,
-      status: "updated",
-      snippetPath: snippet.path,
-      lines: countLines(snippetNorm),
-    });
-  }
-
-  if (replacements.length === 0) {
-    return { filePath, dryRun, changed: false, changes, errors: [] };
-  }
-
-  // Apply replacements back-to-front to keep indices valid.
-  let updated = text;
-  for (const r of replacements.sort((a, b) => b.start - a.start)) {
-    updated = updated.slice(0, r.start) + r.next + updated.slice(r.end);
-  }
-
-  if (!dryRun) {
-    await Bun.write(filePath, updated);
-  }
-
-  return { filePath, dryRun, changed: true, changes, errors: [] };
+  return {
+    filePath,
+    dryRun,
+    changed,
+    changes: rendered.changes,
+    errors: rendered.errors,
+  };
 }
 
 export async function renderSnippetText(args: {
@@ -619,7 +604,7 @@ export async function renderSnippetText(args: {
     const existing = text.slice(pair.contentStart, pair.contentEnd);
     const existingNorm = normalizeSnippetBody(existing);
 
-    const snippet = await findSnippet({
+    const snippet = await renderSnippet({
       marker,
       project: args.project ?? null,
       rootDir,
@@ -630,6 +615,16 @@ export async function renderSnippetText(args: {
       continue;
     }
 
+    if ("error" in snippet) {
+      const location = filePath
+        ? `${filePath}:${pair.open.line}`
+        : `line ${pair.open.line}`;
+      return {
+        text,
+        changes: [{ marker, status: "error", message: snippet.error }],
+        errors: [`${location}: ${snippet.error}`],
+      };
+    }
     const snippetNorm = normalizeSnippetBody(snippet.content);
     if (existingNorm === snippetNorm) {
       changes.push({
