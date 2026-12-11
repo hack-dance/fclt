@@ -3,6 +3,7 @@ import {
   ensureSnippetFile,
   findSnippet,
   listSnippets,
+  renderSnippet,
   syncAll,
   validateSnippetMarkerName,
 } from "./snippets";
@@ -154,13 +155,18 @@ export async function snippetsCommand(argv: string[]) {
     }
 
     const project = await detectProjectForCwd();
-    const snippet = await findSnippet({ marker: name, project });
+    const snippet = await renderSnippet({ marker: name, project });
     if (!snippet) {
       console.error(`Snippet not found: ${name}`);
       process.exitCode = 1;
       return;
     }
 
+    if ("error" in snippet) {
+      console.error(snippet.error);
+      process.exitCode = 1;
+      return;
+    }
     if (json) {
       console.log(JSON.stringify(snippet, null, 2));
       return;
@@ -260,6 +266,9 @@ export async function snippetsCommand(argv: string[]) {
     let updatedFiles = 0;
     for (const r of results) {
       if (r.errors.length) {
+        if (r.changes.some((change) => change.status === "error")) {
+          process.exitCode = 1;
+        }
         console.log(`${r.filePath}: error`);
         for (const e of r.errors) {
           console.log(`  - ${e}`);

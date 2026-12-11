@@ -85,6 +85,23 @@ fclt snippets sync --dry-run AGENTS.global.md
 
 Use snippets when the same block appears in more than one rendered doc, or when a stable block should be independently targetable by writeback and evolution.
 
+### Include another snippet
+
+Use `{{> scope/name}}` inside a snippet to reuse another snippet's body. For example,
+`snippets/global/checklist.md` could contain this block.
+
+```md
+Before submitting a change:
+
+{{> global/policy/review}}
+{{> example/testing}}
+```
+
+This inserts `snippets/global/policy/review.md` and `snippets/projects/example/testing.md`.
+`fclt snippets show` and marker sync expand each include in place, dropping one final
+line break from the included file. Includes can nest up to eight levels. A missing
+snippet, a cycle, or a deeper chain stops rendering and leaves the affected file unchanged.
+
 ## Instruction Templates
 
 Create a new instruction scaffold with:

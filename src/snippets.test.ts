@@ -5,7 +5,9 @@ import { join } from "node:path";
 import {
   findSnippet,
   listSnippets,
+  renderSnippet,
   renderSnippetText,
+  syncAll,
   syncFile,
   validateSnippetMarkerName,
   validateSnippetMarkersInText,
@@ -84,6 +86,98 @@ describe("validateSnippetMarkersInText", () => {
   });
 });
 
+describe("snippet includes", () => {
+  async function fixture(files: Record<string, string>) {
+    const rootDir = await makeTempRoot();
+    for (const [name, body] of Object.entries(files)) {
+      await Bun.write(join(rootDir, "snippets", `${name}.md`), body);
+    }
+    return rootDir;
+  }
+
+  it("inserts the body inline each time a scoped include appears", async () => {
+    const rootDir = await fixture({
+      "global/a": "See {{> global/policy/b}}, then {{> global/policy/b}}.\n",
+      "global/policy/b": "review\r\n",
+    });
+    expect(await renderSnippet({ marker: "global/a", rootDir })).toMatchObject({
+      content: "See review, then review.\n",
+    });
+  });
+
+  it("syncs nested project and global includes without whitespace churn", async () => {
+    const rootDir = await fixture({
+      "global/a": "Start\n{{> example/b}}\nEnd",
+      "projects/example/b": "{{> global/c}}\n",
+      "global/c": "Review\n",
+    });
+    const filePath = join(rootDir, "agents", "AGENTS.md");
+    const original = "<!-- fclty:a -->\nOLD\n<!-- /fclty:a -->";
+    await Bun.write(filePath, original);
+    const [result] = await syncAll({ rootDir });
+    expect(result?.errors).toEqual([]);
+    expect(await Bun.file(filePath).text()).toBe(
+      original.replace("OLD", "Start\nReview\nEnd")
+    );
+    const padded = original.replace("OLD", "Start  \r\nReview\t\nEnd");
+    await Bun.write(filePath, padded);
+    expect((await syncFile({ rootDir, filePath })).changed).toBe(false);
+    expect(await Bun.file(filePath).text()).toBe(padded);
+  });
+
+  it("allows eight levels and rejects the ninth", async () => {
+    const files: Record<string, string> = { "global/9": "done" };
+    for (let i = 0; i < 9; i++) {
+      files[`global/${i}`] = `{{> global/${i + 1}}}`;
+    }
+    const rootDir = await fixture(files);
+    expect(await renderSnippet({ marker: "global/1", rootDir })).toMatchObject({
+      content: "done",
+    });
+    expect(await renderSnippet({ marker: "global/0", rootDir })).toEqual({
+      error: expect.stringContaining("depth exceeds 8"),
+    });
+  });
+
+  it("names the chain for indirect and direct cycles", async () => {
+    const rootDir = await fixture({
+      "global/a": "{{> global/b}}",
+      "global/b": "{{> global/a}}",
+      "global/c": "{{> global/c}}",
+    });
+    expect(await renderSnippet({ marker: "global/a", rootDir })).toEqual({
+      error: "Snippet include cycle: global/a -> global/b -> global/a",
+    });
+    expect(await renderSnippet({ marker: "global/c", rootDir })).toEqual({
+      error: "Snippet include cycle: global/c -> global/c",
+    });
+  });
+
+  it("reports a missing child and its parent without applying earlier edits", async () => {
+    const rootDir = await fixture({
+      "global/a": "updated",
+      "global/b": "{{> global/missing}}",
+    });
+    const text =
+      "<!-- fclty:a --><!-- /fclty:a -->\n<!-- fclty:b --><!-- /fclty:b -->";
+    const filePath = join(rootDir, "target.md");
+    await Bun.write(filePath, text);
+    const result = await syncFile({ filePath, rootDir });
+    expect(result.errors).toEqual([
+      `${filePath}:2: Snippet not found: global/missing (included by b)`,
+    ]);
+    expect(result.changed).toBe(false);
+    expect(await Bun.file(filePath).text()).toBe(text);
+  });
+
+  it("validates include names before lookup", async () => {
+    const rootDir = await fixture({ "global/a": "{{> global/../outside}}" });
+    expect(await renderSnippet({ marker: "global/a", rootDir })).toEqual({
+      error: expect.stringContaining("path traversal"),
+    });
+  });
+});
+
 describe("snippets sync", () => {
   it("syncFile injects global snippet content", async () => {
     const root = await makeTempRoot();
@@ -117,8 +211,8 @@ describe("snippets sync", () => {
     ).toBe(true);
 
     const next = await Bun.file(filePath).text();
-    expect(next).toContain(
-      "<!-- fclty:qualitychecklist -->\nHello\nWorld\n<!-- /fclty:qualitychecklist -->"
+    expect(next).toBe(
+      "# Title\n\n<!-- fclty:qualitychecklist -->\nHello\nWorld\n<!-- /fclty:qualitychecklist -->\n"
     );
 
     const res2 = await syncFile({ filePath, rootDir: root });
