@@ -87,11 +87,13 @@ Use snippets when the same block appears in more than one rendered doc, or when 
 
 ### Include another snippet
 
-Use `{{> scope/name}}` inside a snippet to reuse another snippet's body. For example,
+Use `{{> scope/name}}` inside a snippet to reuse another snippet's body. The scope
+is required. An unscoped token like `{{> review}}` stays literal. Scoped includes
+expand even inside inline code and fenced code blocks. For example,
 `snippets/global/checklist.md` could contain this block.
 
 ```md
-Before submitting a change:
+Before submitting a change
 
 {{> global/policy/review}}
 {{> example/testing}}
