@@ -1,3 +1,9 @@
+## [2.36.0](https://github.com/hack-dance/fclt/compare/v2.35.4...v2.36.0) (2026-12-11)
+
+### Features
+
+* **snippets:** support includes inside snippets ([9af0509](https://github.com/hack-dance/fclt/commit/9af0509371f24cb6f338c2aea7dd685fb7e1f918))
+
 ## [2.35.4](https://github.com/hack-dance/fclt/compare/v2.35.3...v2.35.4) (2026-12-08)
 
 ### Bug Fixes
