@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
   clearAdapters,
   getAdapter,
@@ -9,8 +9,18 @@ import {
 import type { ToolAdapter } from "./types";
 
 describe("adapter registry", () => {
+  let originalAdapters: ToolAdapter[];
+
   beforeEach(() => {
+    originalAdapters = getAllAdapters();
     clearAdapters();
+  });
+
+  afterEach(() => {
+    clearAdapters();
+    for (const adapter of originalAdapters) {
+      registerAdapter(adapter);
+    }
   });
 
   it("registers and retrieves adapters", () => {

@@ -7,7 +7,33 @@ on:
   pull_request:
 
 jobs:
+  # Keep the existing Linux check name for branch protection.
   test:
+    needs: [verify-linux, test-shard]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require successful Linux checks and test shards
+        run: |
+          test "${{ needs.verify-linux.result }}" = success
+          test "${{ needs.test-shard.result }}" = success
+
+  test-shard:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v1
+        with:
+          bun-version: "1.4.4"
+      - run: bun install --frozen-lockfile
+      - name: Test (CI-safe set)
+        run: ./scripts/test-safe.sh --ci --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+
+  verify-linux:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -26,9 +52,6 @@ jobs:
 
       - name: Typecheck
         run: bun run type-check
-
-      - name: Test (CI-safe set)
-        run: ./scripts/test-safe.sh --ci
 
       - name: Build compiled binary
         run: bun run build
