@@ -57,6 +57,46 @@ it("publishes checksummed SBOM-bearing release assets with build provenance", as
   ).toContain("SHA256SUMS");
 });
 
+it("runs every pre-release check before semantic-release can publish", async () => {
+  const text = await Bun.file(
+    new URL("../.github/workflows/release.yml", import.meta.url)
+  ).text();
+  const { jobs } = parseYaml(text);
+  const release = jobs["semantic-release"];
+  const checks = [jobs["verify-linux"], jobs["test-shard"]];
+
+  expect(release.needs).toEqual(["verify-linux", "test-shard"]);
+  expect(release.steps[0].run.trim().split("\n")).toEqual(
+    release.needs.map(
+      (job: string) => `test "\${{ needs.${job}.result }}" = success`
+    )
+  );
+  for (const job of [release, ...checks]) {
+    expect(job.if).toBeUndefined();
+    expect(job["continue-on-error"]).toBeUndefined();
+    for (const step of job.steps) {
+      expect(step.if).toBeUndefined();
+      expect(step["continue-on-error"]).toBeUndefined();
+    }
+  }
+  expect(jobs["test-shard"].strategy.matrix).toEqual({ shard: [1, 2, 3] });
+  expect(
+    checks.flatMap((job) =>
+      job.steps.flatMap((step: { run?: string }) => step.run ?? [])
+    )
+  ).toEqual([
+    "bun install --frozen-lockfile",
+    "bun run check",
+    "bun run type-check",
+    "bun run build",
+    "bun run build:verify",
+    "bun run pack:dry-run",
+    "bun install --frozen-lockfile",
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: GitHub Actions expands this literal at runtime.
+    "./scripts/test-safe.sh --ci --shard=${{ matrix.shard }}/${{ strategy.job-total }}",
+  ]);
+});
+
 it("publishes npm through OIDC without a stored publish token", async () => {
   const text = await Bun.file(
     new URL("../.github/workflows/release.yml", import.meta.url)
