@@ -160,10 +160,6 @@ export async function applyTrust({
   await writeIndex(home, index);
 }
 
-function parseNamesFromArgv(argv: string[]): string[] {
-  return parseTrustArgs(argv).names;
-}
-
 function parseTrustArgs(argv: string[]): TrustArgs {
   const names: string[] = [];
   let all = false;

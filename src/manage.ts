@@ -1377,16 +1377,6 @@ async function loadCanonicalCodexPlugins(
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-async function canonicalCodexPluginsExist(
-  rootDir: string,
-  homeDir?: string
-): Promise<boolean> {
-  if (await fileExists(codexCanonicalPluginMarketplacePath(rootDir))) {
-    return true;
-  }
-  return (await loadCanonicalCodexPlugins(rootDir, homeDir)).length > 0;
-}
-
 async function canonicalCodexPluginSourceExists(
   rootDir: string
 ): Promise<boolean> {
@@ -2093,19 +2083,6 @@ async function canonicalSkillsExist(rootDir: string): Promise<boolean> {
   return (await listSkillDirs(join(rootDir, "skills"))).length > 0;
 }
 
-async function loadEnabledSkillNames({
-  homeDir,
-  rootDir,
-  tool,
-}: {
-  homeDir: string;
-  rootDir: string;
-  tool: string;
-}): Promise<string[]> {
-  const entries = await loadEnabledSkillEntries({ homeDir, rootDir, tool });
-  return entries.map((entry) => entry.name);
-}
-
 function canonicalServerToToolConfig(server: unknown): unknown {
   if (!isPlainObject(server)) {
     return server;
@@ -2354,36 +2331,6 @@ async function planExistingToolSkillAdoption(args: {
     conflicts: conflicts.sort((a, b) => a.name.localeCompare(b.name)),
     ignored: ignored.sort(),
   };
-}
-
-function logManagePreflight(tool: string, plan: ExistingSkillPlan) {
-  if (
-    plan.adopt.length === 0 &&
-    plan.conflicts.length === 0 &&
-    plan.identical.length === 0 &&
-    plan.ignored.length === 0
-  ) {
-    console.log(`${tool}: no existing tool-native skills detected`);
-    return;
-  }
-  for (const name of plan.adopt) {
-    console.log(
-      `${tool}: would adopt existing skill ${name} into canonical store`
-    );
-  }
-  for (const name of plan.identical) {
-    console.log(
-      `${tool}: existing skill ${name} already matches canonical store`
-    );
-  }
-  for (const conflict of plan.conflicts) {
-    console.log(
-      `${tool}: conflict for skill ${conflict.name} (live ${conflict.livePath} vs canonical ${conflict.canonicalPath})`
-    );
-  }
-  for (const name of plan.ignored) {
-    console.log(`${tool}: would ignore existing entry ${name}`);
-  }
 }
 
 interface ExistingManagedItem {

@@ -3130,19 +3130,6 @@ function renderDraftReviewContext(writebacks: AiWritebackRecord[]): string {
     .join("\n");
 }
 
-function renderAppliedContent(
-  proposal: AiProposalRecord,
-  writebacks: AiWritebackRecord[]
-): string {
-  if (isStandaloneProposalKind(proposal.kind)) {
-    return renderDraftBody(proposal, writebacks).trimEnd();
-  }
-  return extractDraftAddition(
-    proposal.id,
-    renderDraftBody(proposal, writebacks)
-  );
-}
-
 function renderPatchBody(args: {
   targetPath: string;
   currentText: string;
