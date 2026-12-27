@@ -2018,41 +2018,6 @@ async function planAgentFileChanges({
   };
 }
 
-async function syncAgentFiles({
-  agentsDir,
-  homeDir,
-  rootDir,
-  tool,
-  dryRun,
-}: {
-  agentsDir: string;
-  homeDir: string;
-  rootDir: string;
-  tool: string;
-  dryRun?: boolean;
-}): Promise<{ add: string[]; remove: string[] }> {
-  const plan = await planAgentFileChanges({
-    agentsDir,
-    homeDir,
-    rootDir,
-    tool,
-  });
-  if (dryRun) {
-    return { add: plan.add, remove: plan.remove };
-  }
-  await ensureDir(agentsDir);
-  for (const p of plan.remove) {
-    await rm(p, { force: true });
-  }
-  for (const p of plan.add) {
-    const desired = plan.contents.get(p);
-    if (desired != null) {
-      await Bun.write(p, desired.endsWith("\n") ? desired : `${desired}\n`);
-    }
-  }
-  return { add: plan.add, remove: plan.remove };
-}
-
 async function planAutomationFileChanges(args: {
   automationDir: string;
   homeDir: string;

@@ -2229,39 +2229,6 @@ async function computeAssetContentDuplicates(
     );
 }
 
-function _printSkillsTable(res: ScanResult) {
-  const all = computeSkillOccurrences(res);
-
-  console.log(`fclt scan — ${res.scannedAt}`);
-  console.log("Skills (deduplicated by SKILL.md parent directory name):");
-
-  if (all.length === 0) {
-    console.log("(none)");
-    return;
-  }
-
-  const rows = all.map((d) => ({
-    skill: d.name,
-    count: String(d.count),
-    sources: sourcesFromLocations(d.locations).join(", "),
-  }));
-
-  const wSkill = Math.max("SKILL".length, ...rows.map((r) => r.skill.length));
-  const wCount = Math.max("COUNT".length, ...rows.map((r) => r.count.length));
-
-  console.log(
-    `${"SKILL".padEnd(wSkill)}  ${"COUNT".padStart(wCount)}  SOURCES`
-  );
-  console.log(
-    `${"-".repeat(wSkill)}  ${"-".repeat(wCount)}  ${"-".repeat("SOURCES".length)}`
-  );
-  for (const r of rows) {
-    console.log(
-      `${r.skill.padEnd(wSkill)}  ${r.count.padStart(wCount)}  ${r.sources}`
-    );
-  }
-}
-
 function printSkillDuplicatesTable(res: ScanResult) {
   const all = computeSkillOccurrences(res).filter((d) => d.count > 1);
 
