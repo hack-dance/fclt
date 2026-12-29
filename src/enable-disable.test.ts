@@ -17,6 +17,59 @@ async function writeJson(p: string, data: unknown) {
 }
 
 describe("enable/disable", () => {
+  for (const format of ["missing", "commented"]) {
+    it(`keeps the index consistent with a ${format} canonical MCP file`, async () => {
+      const home = await createTempDir();
+      const rootDir = join(home, ".ai");
+      const path = join(rootDir, "mcp", "servers.json");
+      await mkdir(dirname(path), { recursive: true });
+      const indexPath = facultAiIndexPath(home);
+      const beta = { command: "echo", enabledFor: ["cursor"] };
+      await writeJson(indexPath, {
+        version: 1,
+        updatedAt: "2026-01-01T00:00:00Z",
+        skills: {},
+        mcp: {
+          servers: {
+            beta: {
+              name: "beta",
+              path,
+              definition: beta,
+              enabledFor: beta.enabledFor,
+            },
+          },
+        },
+      });
+      const before = await readFile(indexPath, "utf8");
+      if (format === "commented") {
+        await Bun.write(
+          path,
+          `// tools\n${JSON.stringify({ servers: { beta } })}`
+        );
+      }
+      const apply = applyEnableDisable({
+        names: ["mcp:beta"],
+        mode: "enable",
+        tools: ["codex"],
+        homeDir: home,
+        rootDir,
+      });
+      if (format === "missing") {
+        await expect(apply).rejects.toThrow("No canonical MCP");
+        expect(await readFile(indexPath, "utf8")).toBe(before);
+        return;
+      }
+      await apply;
+      const enabled = ["codex", "cursor"];
+      expect((await Bun.file(path).json()).servers.beta.enabledFor).toEqual(
+        enabled
+      );
+      expect(
+        (await Bun.file(indexPath).json()).mcp.servers.beta.enabledFor
+      ).toEqual(enabled);
+    });
+  }
+
   it("updates index and syncs managed tools", async () => {
     const home = await createTempDir();
     const rootDir = join(home, "agents", ".facult");
