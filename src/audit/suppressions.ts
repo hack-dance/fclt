@@ -10,6 +10,7 @@ import {
   resolve,
 } from "node:path";
 import { type FacultConfig, facultStateDir } from "../paths";
+import { readStateTextIfPresent } from "../util/json";
 import type { AgentAuditReport } from "./agent";
 import {
   auditReportPersistenceSupported,
@@ -141,9 +142,7 @@ async function loadAuditSuppressionStore(
   });
   const text = readOptionalText
     ? await readOptionalText(path)
-    : (await Bun.file(path).exists())
-      ? await Bun.file(path).text()
-      : null;
+    : await readStateTextIfPresent(path, "audit suppression store");
   if (text === null) {
     return {
       version: 1,
@@ -155,30 +154,31 @@ async function loadAuditSuppressionStore(
 }
 
 function parseAuditSuppressionStore(text: string): AuditSuppressionStore {
+  let parsed: Partial<AuditSuppressionStore> | null = null;
   try {
-    const parsed = JSON.parse(text) as Partial<AuditSuppressionStore>;
-    return {
-      version: 1,
-      updatedAt:
-        typeof parsed.updatedAt === "string"
-          ? parsed.updatedAt
-          : new Date(0).toISOString(),
-      entries: Array.isArray(parsed.entries)
-        ? parsed.entries.filter(
-            (entry): entry is AuditSuppressionEntry =>
-              !!entry &&
-              typeof entry === "object" &&
-              typeof (entry as AuditSuppressionEntry).key === "string"
-          )
-        : [],
-    };
+    parsed = JSON.parse(text) as Partial<AuditSuppressionStore> | null;
   } catch {
-    return {
-      version: 1,
-      updatedAt: new Date(0).toISOString(),
-      entries: [],
-    };
+    // Reported below without echoing store contents.
   }
+  if (
+    !(parsed && Array.isArray(parsed.entries)) ||
+    (parsed.version !== undefined && parsed.version !== 1) ||
+    !parsed.entries.every(
+      (entry) => typeof entry?.key === "string" && entry.key.trim()
+    )
+  ) {
+    throw new Error(
+      "Audit suppression store (audit/suppressions.json) is damaged or unsupported. Repair or restore the file, then retry."
+    );
+  }
+  return {
+    version: 1,
+    updatedAt:
+      typeof parsed.updatedAt === "string"
+        ? parsed.updatedAt
+        : new Date(0).toISOString(),
+    entries: parsed.entries,
+  };
 }
 
 function privateDirectoryIsSafe(metadata: Stats): boolean {
@@ -317,13 +317,14 @@ export async function recordAuditSuppressions(args: {
       fileName: "suppressions.json",
       maxBytes: SUPPRESSION_STORE_MAX_BYTES,
       transform: (contents) => {
-        const store = contents
-          ? parseAuditSuppressionStore(contents)
-          : {
-              version: 1 as const,
-              updatedAt: new Date(0).toISOString(),
-              entries: [],
-            };
+        const store =
+          contents === null
+            ? {
+                version: 1 as const,
+                updatedAt: new Date(0).toISOString(),
+                entries: [],
+              }
+            : parseAuditSuppressionStore(contents);
         const next = new Map(store.entries.map((entry) => [entry.key, entry]));
         const createdAt = new Date().toISOString();
         for (const selection of args.selected) {

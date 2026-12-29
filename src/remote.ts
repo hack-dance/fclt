@@ -88,7 +88,7 @@ import { canonicalProjectRoot } from "./repository-identity";
 import { validateSnippetMarkerName } from "./snippets";
 import { loadSourceTrustState, type SourceTrustLevel } from "./source-trust";
 import { GIT_READ_CONFIG_ARGS } from "./util/git-environment";
-import { parseJsonLenient } from "./util/json";
+import { parseJsonLenient, readJsonObjectIfPresent } from "./util/json";
 
 const REMOTE_STATE_VERSION = 1;
 const VERSION_TOKEN_RE = /[A-Za-z]+|[0-9]+/g;
@@ -2628,80 +2628,68 @@ async function loadInstalledState(
   rootDir: string
 ): Promise<InstalledRemoteState> {
   const path = join(rootDir, "remote", "installed.json");
-  if (!(await fileExists(path))) {
+  const parsed = await readJsonObjectIfPresent(path, "remote install state");
+  if (!parsed) {
     return {
       version: REMOTE_STATE_VERSION,
       updatedAt: new Date(0).toISOString(),
       items: [],
     };
   }
-  try {
-    const parsed = parseJsonLenient(await readFile(path, "utf8"));
-    if (!isPlainObject(parsed)) {
-      return {
-        version: REMOTE_STATE_VERSION,
-        updatedAt: new Date(0).toISOString(),
-        items: [],
-      };
-    }
-    const version =
-      typeof parsed.version === "number"
-        ? parsed.version
-        : REMOTE_STATE_VERSION;
-    const updatedAt =
-      typeof parsed.updatedAt === "string"
-        ? parsed.updatedAt
-        : new Date(0).toISOString();
-    const itemsRaw = Array.isArray(parsed.items) ? parsed.items : [];
-    const items: InstalledRemoteItem[] = [];
-    for (const raw of itemsRaw) {
-      if (!isPlainObject(raw)) {
-        continue;
-      }
-      const ref = typeof raw.ref === "string" ? raw.ref : "";
-      const index = typeof raw.index === "string" ? raw.index : "";
-      const itemId = typeof raw.itemId === "string" ? raw.itemId : "";
-      const type = typeof raw.type === "string" ? raw.type : "";
-      const installedAs =
-        typeof raw.installedAs === "string" ? raw.installedAs : "";
-      const pathValue = typeof raw.path === "string" ? raw.path : "";
-      if (!(ref && index && itemId && installedAs && pathValue)) {
-        continue;
-      }
-      if (
-        type !== "skill" &&
+  if (
+    (parsed.version !== undefined && parsed.version !== REMOTE_STATE_VERSION) ||
+    !Array.isArray(parsed.items)
+  ) {
+    throw new Error(`Unsupported remote install state: ${path}`);
+  }
+  const items: InstalledRemoteItem[] = [];
+  for (const entry of parsed.items) {
+    const raw: Record<string, unknown> = isPlainObject(entry) ? entry : {};
+    const ref = typeof raw.ref === "string" ? raw.ref : "";
+    const index = typeof raw.index === "string" ? raw.index : "";
+    const itemId = typeof raw.itemId === "string" ? raw.itemId : "";
+    const type = typeof raw.type === "string" ? raw.type : "";
+    const installedAs =
+      typeof raw.installedAs === "string" ? raw.installedAs : "";
+    const pathValue = typeof raw.path === "string" ? raw.path : "";
+    const sourceTrustLevel = parseSourceTrustLevel(raw.sourceTrustLevel);
+    if (
+      !(ref && index && itemId && installedAs && pathValue) ||
+      ref !== `${index}:${itemId}` ||
+      (raw.version !== undefined && typeof raw.version !== "string") ||
+      (type !== "skill" &&
         type !== "mcp" &&
         type !== "agent" &&
         type !== "snippet" &&
-        type !== "instruction"
-      ) {
-        continue;
-      }
-      items.push({
-        ref,
-        index,
-        itemId,
-        type,
-        installedAs,
-        path: pathValue,
-        version: typeof raw.version === "string" ? raw.version : undefined,
-        sourceUrl:
-          typeof raw.sourceUrl === "string" ? raw.sourceUrl : undefined,
-        sourceTrustLevel: parseSourceTrustLevel(raw.sourceTrustLevel),
-        installedAt:
-          typeof raw.installedAt === "string"
-            ? raw.installedAt
-            : new Date(0).toISOString(),
-      });
+        type !== "instruction") ||
+      (raw.sourceTrustLevel !== undefined && !sourceTrustLevel)
+    ) {
+      throw new Error(`Unrecognized entry in remote install state: ${path}`);
     }
-    return { version, updatedAt, items };
-  } catch {
-    return {
-      version: REMOTE_STATE_VERSION,
-      updatedAt: new Date(0).toISOString(),
-      items: [],
-    };
+    items.push({
+      ref,
+      index,
+      itemId,
+      type,
+      installedAs,
+      path: pathValue,
+      version: typeof raw.version === "string" ? raw.version : undefined,
+      sourceUrl: typeof raw.sourceUrl === "string" ? raw.sourceUrl : undefined,
+      sourceTrustLevel,
+      installedAt:
+        typeof raw.installedAt === "string"
+          ? raw.installedAt
+          : new Date(0).toISOString(),
+    });
   }
+  return {
+    version: REMOTE_STATE_VERSION,
+    updatedAt:
+      typeof parsed.updatedAt === "string"
+        ? parsed.updatedAt
+        : new Date(0).toISOString(),
+    items,
+  };
 }
 
 async function saveInstalledState(
@@ -3051,6 +3039,8 @@ async function installParsedItem(args: {
   rootDir: string;
   now?: () => Date;
 }): Promise<InstallResult> {
+  // Check this first so damaged state stops the install before any write.
+  await loadInstalledState(args.rootDir);
   let writeResult: {
     installedAs: string;
     path: string;

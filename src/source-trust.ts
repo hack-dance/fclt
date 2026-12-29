@@ -1,8 +1,8 @@
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { facultStateDir, legacyExternalFacultStateDir } from "./paths";
-import { parseJsonLenient } from "./util/json";
+import { readJsonObjectIfPresent } from "./util/json";
 
 export type SourceTrustLevel = "trusted" | "review" | "blocked";
 
@@ -31,6 +31,11 @@ function sourceTrustPath(home: string): string {
 
 function legacySourceTrustPath(home: string): string {
   return join(legacyExternalFacultStateDir(home), "trust", "sources.json");
+}
+
+/** No prototype, so names such as "__proto__" are stored like any other. */
+function emptySources(): Record<string, SourceTrustPolicy> {
+  return Object.create(null) as Record<string, SourceTrustPolicy>;
 }
 
 function normalizeSourceName(name: string): string {
@@ -86,7 +91,9 @@ export function sourceTrustLevelFor(args: {
   policy?: SourceTrustPolicy;
 } {
   const name = normalizeSourceName(args.sourceName);
-  const policy = args.state.sources[name];
+  const policy = Object.hasOwn(args.state.sources, name)
+    ? args.state.sources[name]
+    : undefined;
   if (policy) {
     return {
       level: policy.level,
@@ -106,52 +113,46 @@ export async function loadSourceTrustState(opts?: {
   const home = opts?.homeDir ?? homedir();
   const paths = [sourceTrustPath(home), legacySourceTrustPath(home)];
   for (const path of paths) {
-    try {
-      const raw = await readFile(path, "utf8");
-      const parsed = parseJsonLenient(raw);
-      if (!isPlainObject(parsed)) {
-        throw new Error("invalid");
-      }
+    const parsed = await readJsonObjectIfPresent(path, "source trust state");
+    if (!parsed) {
+      continue;
+    }
+    if (
+      parsed.version !== undefined &&
+      parsed.version !== SOURCE_TRUST_VERSION
+    ) {
+      throw new Error(`Unsupported source trust state version: ${path}`);
+    }
+    if (!isPlainObject(parsed.sources)) {
+      throw new Error(`Source trust state has no valid "sources": ${path}`);
+    }
 
-      const version =
-        typeof parsed.version === "number" && Number.isFinite(parsed.version)
-          ? Math.floor(parsed.version)
-          : SOURCE_TRUST_VERSION;
-      const updatedAt =
+    const sources = emptySources();
+    for (const [name, value] of Object.entries(parsed.sources)) {
+      const normalized = normalizeSourceName(name);
+      const policy = parsePolicy(value);
+      if (!(normalized && policy) || Object.hasOwn(sources, normalized)) {
+        throw new Error(
+          `Unrecognized or duplicate source trust policy for "${name}": ${path}`
+        );
+      }
+      sources[normalized] = policy;
+    }
+
+    return {
+      version: SOURCE_TRUST_VERSION,
+      updatedAt:
         typeof parsed.updatedAt === "string"
           ? parsed.updatedAt
-          : new Date(0).toISOString();
-      const sourcesRaw = isPlainObject(parsed.sources)
-        ? (parsed.sources as Record<string, unknown>)
-        : {};
-
-      const sources: Record<string, SourceTrustPolicy> = {};
-      for (const [name, value] of Object.entries(sourcesRaw)) {
-        const normalized = normalizeSourceName(name);
-        if (!normalized) {
-          continue;
-        }
-        const policy = parsePolicy(value);
-        if (!policy) {
-          continue;
-        }
-        sources[normalized] = policy;
-      }
-
-      return {
-        version: version === 1 ? 1 : SOURCE_TRUST_VERSION,
-        updatedAt,
-        sources,
-      };
-    } catch {
-      // Ignore unreadable or malformed trust state and continue to legacy fallbacks.
-    }
+          : new Date(0).toISOString(),
+      sources,
+    };
   }
 
   return {
     version: SOURCE_TRUST_VERSION,
     updatedAt: new Date(0).toISOString(),
-    sources: {},
+    sources: emptySources(),
   };
 }
 

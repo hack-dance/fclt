@@ -1,9 +1,9 @@
-import { readFile } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { facultStateDir, legacyExternalFacultStateDir } from "./paths";
 import {
   type ManifestSignature,
   type ManifestSignatureKey,
+  manifestSetting,
   parseManifestIntegrity,
   parseManifestSignature,
   parseManifestSignatureKeys,
@@ -14,35 +14,38 @@ import {
   type IndexSource,
   KNOWN_PROVIDER_SOURCES,
 } from "./remote-types";
-import { parseJsonLenient } from "./util/json";
+import { readJsonObjectIfPresent } from "./util/json";
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === "object" && !Array.isArray(v);
 }
 
-async function fileExists(path: string): Promise<boolean> {
-  try {
-    await Bun.file(path).stat();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function parseEntrySignature(
   entry: Record<string, unknown>
 ): ManifestSignature | undefined {
-  if (isPlainObject(entry.signature) || typeof entry.signature === "string") {
-    return parseManifestSignature(entry.signature);
-  }
   const synthetic = {
     algorithm: entry.signatureAlgorithm,
-    value: entry.sig ?? entry.signature,
-    keyId: entry.keyId ?? entry.signatureKeyId ?? entry.kid,
-    publicKey: entry.publicKey,
-    publicKeyPath: entry.publicKeyPath ?? entry.keyPath,
+    value:
+      typeof entry.signature === "string"
+        ? manifestSetting(entry, "signature", "sig")
+        : entry.sig,
+    keyId: manifestSetting(entry, "keyId", "signatureKeyId", "kid"),
+    publicKey: manifestSetting(entry, "publicKey", "publicKeyPem"),
+    publicKeyPath: manifestSetting(entry, "publicKeyPath", "keyPath"),
   };
-  return parseManifestSignature(synthetic);
+  // Any one of these fields means a signature was meant to be checked.
+  const hasFields = Object.values(synthetic).some(
+    (value) => value !== undefined
+  );
+  if (entry.signature !== undefined && typeof entry.signature !== "string") {
+    if (hasFields) {
+      throw new Error(
+        "Signature settings must all be inside the signature object."
+      );
+    }
+    return parseManifestSignature(entry.signature);
+  }
+  return hasFields ? parseManifestSignature(synthetic) : undefined;
 }
 
 function mergeSignatureKeys(
@@ -54,7 +57,10 @@ function mergeSignatureKeys(
     merged.set(key.id, key);
   }
   for (const key of sourceKeys) {
-    merged.set(key.id, key);
+    // A source cannot reinstate a key that is revoked for every source.
+    if (merged.get(key.id)?.status !== "revoked") {
+      merged.set(key.id, key);
+    }
   }
   return Array.from(merged.values()).sort((a, b) => a.id.localeCompare(b.id));
 }
@@ -70,59 +76,74 @@ export async function readIndexSources(
     resolve(facultStateDir(home), "indices.json"),
     resolve(legacyExternalFacultStateDir(home), "indices.json"),
   ];
-  let parsed: unknown = null;
-  for (const configPath of configPaths) {
-    if (!(await fileExists(configPath))) {
-      continue;
-    }
-    try {
-      parsed = parseJsonLenient(await readFile(configPath, "utf8"));
+  let obj: Record<string, unknown> | null = null;
+  let configPath = "";
+  for (const candidate of configPaths) {
+    obj = await readJsonObjectIfPresent(candidate, "source index config");
+    if (obj) {
+      configPath = candidate;
       break;
-    } catch {
-      // Ignore unreadable or malformed source index files and keep trying fallbacks.
     }
   }
-  if (parsed == null) {
+  if (!obj) {
     return out;
   }
 
+  // Dropping a damaged entry would also drop its integrity and signature
+  // checks, or fall back to an unpinned builtin provider of the same name.
   try {
-    if (!isPlainObject(parsed)) {
-      return out;
-    }
-    const obj = parsed as Record<string, unknown>;
     const globalKeys = parseManifestSignatureKeys(
-      obj.signatureKeys ?? obj.trustedKeys ?? obj.keys
+      manifestSetting(obj, "signatureKeys", "trustedKeys", "keys")
     );
+    const configuredNames = new Set<string>();
     const candidateLists: unknown[] = [obj.indices, obj.sources];
     for (const list of candidateLists) {
-      if (!Array.isArray(list)) {
+      if (list === undefined) {
         continue;
+      }
+      if (!Array.isArray(list)) {
+        throw new Error("Source list must be an array.");
       }
       for (const entry of list) {
         if (!isPlainObject(entry)) {
-          continue;
+          throw new Error("Source must be an object.");
         }
         const name = typeof entry.name === "string" ? entry.name.trim() : "";
         if (!name) {
-          continue;
+          throw new Error("Source has no name.");
+        }
+        if (name === "__proto__") {
+          throw new Error(`Source name "${name}" is reserved.`);
+        }
+        if (configuredNames.has(name)) {
+          throw new Error(`Source "${name}" is configured more than once.`);
+        }
+        configuredNames.add(name);
+        if (
+          (entry.url != null && typeof entry.url !== "string") ||
+          (entry.provider != null && typeof entry.provider !== "string")
+        ) {
+          throw new Error(`Source "${name}" has an invalid url or provider.`);
         }
         const provider =
           typeof entry.provider === "string" ? entry.provider.trim() : "";
-        const providerDefault = provider
-          ? KNOWN_PROVIDER_SOURCES[provider]
-          : undefined;
+        const providerDefault = resolveKnownIndexSource(provider);
         const rawUrl = typeof entry.url === "string" ? entry.url.trim() : "";
         const integrity = parseManifestIntegrity(
-          entry.integrity ?? entry.checksum
+          manifestSetting(entry, "integrity", "checksum")
         );
         const signature = parseEntrySignature(entry);
         const sourceKeys = parseManifestSignatureKeys(
-          entry.signatureKeys ?? entry.trustedKeys ?? entry.keys
+          manifestSetting(entry, "signatureKeys", "trustedKeys", "keys")
         );
         const signatureKeys = mergeSignatureKeys(globalKeys, sourceKeys);
 
         if (providerDefault) {
+          if (integrity || signature) {
+            throw new Error(
+              `Source "${name}" sets integrity or signature checks, which provider sources do not support.`
+            );
+          }
           out.push({
             name,
             kind: providerDefault.kind,
@@ -135,7 +156,7 @@ export async function readIndexSources(
         }
 
         if (!rawUrl) {
-          continue;
+          throw new Error(`Source "${name}" has no url or known provider.`);
         }
         const resolvedUrl =
           rawUrl.startsWith("http://") ||
@@ -154,8 +175,9 @@ export async function readIndexSources(
         });
       }
     }
-  } catch {
-    // Ignore malformed index config and keep builtin defaults.
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    throw new Error(`Invalid source index config: ${configPath}: ${reason}`);
   }
 
   const dedup = new Map<string, IndexSource>();
@@ -169,7 +191,7 @@ export async function readIndexSources(
 
 export function resolveKnownIndexSource(name: string): IndexSource | null {
   const source = KNOWN_PROVIDER_SOURCES[name];
-  if (!source) {
+  if (!(Object.hasOwn(KNOWN_PROVIDER_SOURCES, name) && source)) {
     return null;
   }
   return { ...source };
