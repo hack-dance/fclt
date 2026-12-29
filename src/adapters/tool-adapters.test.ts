@@ -141,3 +141,16 @@ describe("tool adapters skills parsing", () => {
     expect(skills?.map((s) => s.name)).toEqual(["alpha"]);
   });
 });
+
+it("imports literal backslashes in Factory instructions", async () => {
+  const home = await mkdtemp(join(tmpdir(), "factory-agent-"));
+  const path = join(home, "example.md");
+  const body = "Match \\d+ and \\n literally";
+  await Bun.write(path, `---\nname: example\n---\n${body}\n`);
+  const parsed = await factoryAdapter.parseManagedAgentFile?.(path);
+  expect(parsed?.name).toBe("example");
+  expect(
+    (Bun.TOML.parse(parsed!.raw) as { developer_instructions: string })
+      .developer_instructions
+  ).toBe(`${body}\n`);
+});

@@ -752,7 +752,11 @@ async function indexAgents(
 ): Promise<Record<string, AgentEntry>> {
   const out: Record<string, AgentEntry> = {};
   const files: string[] = [];
-  const directFiles = await listDirFiles(agentsDir);
+  const directFiles = (await listDirFiles(agentsDir)).filter(
+    (path) =>
+      !basename(path).startsWith(".") &&
+      (path.endsWith(".toml") || path.endsWith(".json"))
+  );
   files.push(...directFiles);
   for (const dir of await listSubdirs(agentsDir)) {
     const candidate = join(dir, "agent.toml");
@@ -767,7 +771,7 @@ async function indexAgents(
   }
   for (const p of files) {
     const name =
-      basename(p) === "agent.toml" ? basename(dirname(p)) : basename(p);
+      dirname(p) === agentsDir ? basename(p, ".toml") : basename(dirname(p));
     const canonicalRef = canonicalRefForPath(source, "agents", p);
     const prev = findPreviousEntryByCanonicalRef(
       previous,

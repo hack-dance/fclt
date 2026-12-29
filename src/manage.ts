@@ -1890,6 +1890,9 @@ async function loadManagedAgentEntries(args: {
 
   for (const [name, entry] of Object.entries(index.agents)) {
     const agent = entry as AgentEntry;
+    if (!agent.path.endsWith(".toml") || basename(agent.path).startsWith(".")) {
+      continue;
+    }
     if (
       !useBuiltinDefaults &&
       agent.sourceKind === "builtin" &&
@@ -1966,7 +1969,7 @@ async function planAgentFileChanges({
       targetPath: target,
     });
     desiredPaths.add(target);
-    contents.set(target, rendered);
+    contents.set(target, rendered.endsWith("\n") ? rendered : `${rendered}\n`);
     sources.set(target, agent.sourcePath);
   }
 
@@ -2030,7 +2033,8 @@ async function planAutomationFileChanges(args: {
     for (const [relPath, raw] of automation.files.entries()) {
       const targetPath = join(args.automationDir, automation.name, relPath);
       const sourcePath = join(automation.sourceDir, relPath);
-      contents.set(targetPath, raw);
+      const rendered = raw.endsWith("\n") ? raw : `${raw}\n`;
+      contents.set(targetPath, rendered);
 
       if (isAutomationRuntimeRelativePath(relPath)) {
         if ((await readTextIfExists(targetPath)) == null) {
@@ -2042,7 +2046,7 @@ async function planAutomationFileChanges(args: {
       desiredPaths.add(targetPath);
       sources.set(targetPath, sourcePath);
       const current = await readTextIfExists(targetPath);
-      if (current !== raw) {
+      if (current !== rendered) {
         add.add(targetPath);
       }
     }
@@ -4450,11 +4454,13 @@ async function planRenderedTargetConflicts(args: {
       }
       continue;
     }
-    const desiredHash = args.desiredContents.get(targetPath)
-      ? targetContentHash(args.desiredContents.get(targetPath)!, {
-          normalizeText: args.normalizeText,
-        })
-      : null;
+    const desired = args.desiredContents.get(targetPath);
+    const desiredHash =
+      desired != null
+        ? targetContentHash(desired, {
+            normalizeText: args.normalizeText,
+          })
+        : null;
     if (prior?.hash) {
       if (
         currentHash === prior.hash ||
@@ -4643,7 +4649,7 @@ function updateRenderedTargetState(args: {
   for (const pathValue of args.writtenTargets) {
     const contents = args.contents.get(pathValue);
     const sourcePath = args.sources.get(pathValue);
-    if (!(contents && sourcePath)) {
+    if (contents == null || !sourcePath) {
       continue;
     }
     next[pathValue] = {
@@ -4837,7 +4843,7 @@ function renderedDesiredHash(args: {
   targetPath: string;
 }): string | undefined {
   const contents = args.contents.get(args.targetPath);
-  return contents
+  return contents != null
     ? targetContentHash(contents, { normalizeText: args.normalizeText })
     : undefined;
 }
@@ -5052,6 +5058,7 @@ async function repairManagedCanonicalContent(args: {
     const items = await adoptExistingCodexPlugins({
       homeDir: args.homeDir,
       rootDir: args.rootDir,
+      renderedTargets: args.entry.renderedTargets,
       pluginsDir: args.entry.pluginsBackup ?? args.entry.pluginsDir,
       pluginMarketplacePath:
         args.entry.pluginMarketplaceBackup ?? args.entry.pluginMarketplacePath,
@@ -5233,6 +5240,7 @@ async function planExistingCodexPluginAdoption(args: {
 }
 
 async function adoptExistingCodexPlugins(args: {
+  renderedTargets?: ManagedToolState["renderedTargets"];
   homeDir: string;
   rootDir: string;
   pluginMarketplacePath?: string;
@@ -5243,9 +5251,11 @@ async function adoptExistingCodexPlugins(args: {
   const canonicalMarketplacePath = codexCanonicalPluginMarketplacePath(
     args.rootDir
   );
-  const marketplaceRaw = args.pluginMarketplacePath
-    ? await readTextOrNull(args.pluginMarketplacePath)
-    : null;
+  const marketplaceRaw =
+    args.pluginMarketplacePath &&
+    args.renderedTargets?.[args.pluginMarketplacePath]?.sourceKind !== "builtin"
+      ? await readTextOrNull(args.pluginMarketplacePath)
+      : null;
   if (marketplaceRaw != null) {
     const normalizedLive = normalizeCodexMarketplaceText(marketplaceRaw);
     const canonicalRaw = await readTextOrNull(canonicalMarketplacePath);
@@ -5266,12 +5276,20 @@ async function adoptExistingCodexPlugins(args: {
       codexCanonicalPluginsRoot(args.rootDir),
       plugin.name
     );
+    if (
+      Object.entries(args.renderedTargets ?? {}).some(
+        ([path, target]) =>
+          target.sourceKind === "builtin" &&
+          pathIsInsideOrEqual(path, plugin.livePath)
+      )
+    ) {
+      continue;
+    }
     const canonicalHash = await hashDirectoryTree(canonicalPath);
     const liveHash = await hashDirectoryTree(plugin.livePath);
     if (
-      canonicalHash != null &&
-      canonicalHash !== liveHash &&
-      args.conflictMode !== "keep-existing"
+      canonicalHash === liveHash ||
+      (canonicalHash != null && args.conflictMode !== "keep-existing")
     ) {
       continue;
     }
@@ -6514,7 +6532,10 @@ Options:
 `);
     return;
   }
-  const tool = parsed.argv.find((arg) => !arg.startsWith("-"));
+  const tool = parsed.argv.find(
+    (arg, index) =>
+      !arg.startsWith("-") && parsed.argv[index - 1] !== "--builtin-conflicts"
+  );
   const dryRun = parsed.argv.includes("--dry-run");
   const adoptLive =
     parsed.argv.includes("--adopt-live") ||

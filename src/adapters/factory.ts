@@ -22,7 +22,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 function escapeTomlMultiline(value: string): string {
-  return value.replace(/"""/g, '\\"""');
+  return value.replaceAll("\\", "\\\\").replace(/"""/g, '\\"""');
 }
 
 function escapeYamlString(value: string): string {

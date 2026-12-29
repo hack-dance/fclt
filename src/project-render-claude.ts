@@ -359,10 +359,10 @@ function mergeDisjointObjects(args: {
   label: string;
   values: Record<string, unknown>[];
 }): Record<string, unknown> {
-  const merged: Record<string, unknown> = {};
+  const merged: Record<string, unknown> = Object.create(null);
   for (const value of args.values) {
     for (const [key, child] of Object.entries(value)) {
-      if (key in merged) {
+      if (Object.hasOwn(merged, key)) {
         invalid(`${args.label} key has multiple source owners: ${key}.`);
       }
       merged[key] = child;
