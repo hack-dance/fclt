@@ -44,3 +44,24 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     ).toEqual([]);
   }
 );
+
+test("migration creates a missing parent for its destination", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "migration-parent-"));
+  const home = join(dir, "home");
+  const legacy = join(dir, "legacy");
+  await Bun.write(join(legacy, "skills", "sample", "SKILL.md"), "Example");
+  const result = Bun.spawnSync(
+    [
+      process.execPath,
+      join(import.meta.dir, "index.ts"),
+      "migrate",
+      "--from",
+      legacy,
+    ],
+    { cwd: dir, env: { ...process.env, HOME: home, USERPROFILE: home } }
+  );
+  expect(result.exitCode, result.stderr.toString()).toBe(0);
+  expect(
+    await readFile(join(home, ".ai", "skills", "sample", "SKILL.md"), "utf8")
+  ).toBe("Example");
+});

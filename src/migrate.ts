@@ -257,12 +257,21 @@ export async function migrateCommand(argv: string[]) {
   } else if (dryRun) {
     console.log(`[dry-run] Would copy ${legacy} -> ${dest}`);
   } else {
+    await mkdir(dirname(dest), { recursive: true });
     const staging = await mkdtemp(join(dirname(dest), ".ai-migrate-"));
     try {
       await copyTree(legacy, staging, { dryRun: false });
       await rename(staging, dest);
     } catch (error) {
-      await rm(staging, { recursive: true, force: true });
+      try {
+        await rm(staging, { recursive: true, force: true });
+      } catch (cleanupError) {
+        throw new AggregateError(
+          [error, cleanupError],
+          "Migration and staging cleanup failed",
+          { cause: error }
+        );
+      }
       throw error;
     }
     console.log(`Copied ${legacy} -> ${dest}`);

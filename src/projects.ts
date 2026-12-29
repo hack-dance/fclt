@@ -5443,9 +5443,9 @@ export async function applyProjectEnrollment(args: {
         try {
           await restoreOwnedArtifacts(artifacts, args.beforeCleanupRestore);
           if (createdRoot) {
-            const current = await lstat(args.plan.aiRoot);
+            const current = await lstatIfExists(args.plan.aiRoot);
             if (
-              current.isDirectory() &&
+              current?.isDirectory() &&
               current.dev === createdRoot.dev &&
               current.ino === createdRoot.ino
             ) {

@@ -6793,3 +6793,24 @@ for (const flag of ["--max-visits", "--max-results"]) {
     expect(result.stderr.toString()).toContain("positive integer");
   });
 }
+
+it("does not report incomplete cleanup for an already removed enrollment root", async () => {
+  const { root, home } = await makeFixture();
+  const repo = join(root, "repo");
+  await createRepository({ path: repo, home });
+  const plan = await planProjectEnrollment({
+    projectRoot: repo,
+    homeDir: home,
+  });
+  await expect(
+    applyProjectEnrollment({
+      plan,
+      expectedPlanSha256: plan.planSha256,
+      homeDir: home,
+      beforeCanonicalWrite: async () => {
+        await rename(plan.aiRoot, join(root, "moved"));
+        throw new Error("interrupted write");
+      },
+    })
+  ).rejects.toThrow("interrupted write");
+});
