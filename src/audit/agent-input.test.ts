@@ -245,3 +245,30 @@ echo "\${API_KEY:=fixture-default}"`,
   expect(prompt).toContain("--port 80");
   expect(prompt).toContain("basic setup");
 }, 15_000);
+
+test("agent prompts mask compound shell values and keep following commands", async () => {
+  const [prompt] = await capturePrompts({
+    ".ai/skills/demo/SKILL.md": "Run the script",
+    ".ai/skills/demo/scripts/compound.sh": [
+      "API_KEYS=(first-secret second-secret); run-array",
+      "PASSWORD=$(printf %s actual-password) run-command",
+      'export SERVICE_TOKEN="prefix $(printf "%s" "$(echo fixture-nested)")" && run-nested',
+      "API_KEYS+=(\n  'quoted )'\n  fixture-array\n)\nrun-multiline",
+      "PASSWORD=`printf %s fixture-backtick` run-legacy",
+      "BEARER=$(\n  echo first # )\n  echo fixture-comment\n) run-comment",
+      "TOKEN=$".concat("{FALLBACK:-two fixture-default} run-default"),
+      "API_TOKEN=$(printf %s fixture-unclosed",
+    ].join("\n"),
+  });
+  expect(prompt).toContain("API_KEYS=<redacted>; run-array");
+  expect(prompt).toContain("PASSWORD=<redacted> run-command");
+  expect(prompt).toContain("run-nested");
+  expect(prompt).toContain("run-multiline");
+  expect(prompt).toContain("run-legacy");
+  expect(prompt).toContain("run-comment");
+  expect(prompt).toContain("run-default");
+  expect(prompt).not.toContain("first-secret");
+  expect(prompt).not.toContain("second-secret");
+  expect(prompt).not.toContain("actual-password");
+  expect(prompt).not.toContain("fixture-");
+}, 15_000);

@@ -43,11 +43,75 @@ function maskFields(input: string): string {
 // Scan names separately so a long non-secret word is only scanned once.
 const NAME_RE =
   /(?<![\w.-])(--?[\w.:-]+|[\w.-]+)(["']?[ \t]*(?:\+?=|:(?=[ \t])|:[-=])[ \t]*|[ \t]+)/g;
-const WORD_RE =
-  /(?:(?:Basic|Bearer)[ \t]+)?(?:(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|[^\s;&|"'\\])+|["'][^\r\n]*)/iy;
+const SCHEME_RE = /(?:Basic|Bearer)[ \t]+/iy;
+const WORD_BOUNDARY_RE = /[\s;&|]/;
 const HEADER_RE = /(?:(?:Basic|Bearer)[ \t]+)?[^\s"';|&}]+/iy;
 const AUTH_SCHEME_RE = /^(?:Basic|Bearer)$/i;
 const URL_USERINFO_RE = /(:\/\/)[^\s/?#@]+@/g;
+
+// Only a top-level separator ends a shell value. If a quote or expansion
+// never closes, withhold the remainder instead of guessing where it ends.
+function shellValueEnd(
+  text: string,
+  offset: number,
+  parameter: boolean
+): number {
+  const closers: string[] = parameter ? ["}"] : [];
+  SCHEME_RE.lastIndex = offset;
+  let i = SCHEME_RE.test(text) ? SCHEME_RE.lastIndex : offset;
+  for (; i < text.length; i++) {
+    const c = text[i]!;
+    const close = closers.at(-1);
+    if (c === close) {
+      closers.pop();
+      if (parameter && closers.length === 0) {
+        return i;
+      }
+      continue;
+    }
+    if (close === "'") {
+      continue;
+    }
+    if (c === "\\") {
+      i++;
+    } else if (c === "$" && (text[i + 1] === "(" || text[i + 1] === "{")) {
+      i++;
+      closers.push(text[i] === "(" ? ")" : "}");
+    } else if (c === "`") {
+      closers.push(c);
+    } else if (close !== '"' && (c === '"' || c === "'")) {
+      closers.push(c);
+    } else if (close !== '"' && c === "(") {
+      closers.push(")");
+    } else if (
+      close === ")" &&
+      c === "#" &&
+      WORD_BOUNDARY_RE.test(text[i - 1]!)
+    ) {
+      // A closing parenthesis in a comment cannot end a substitution.
+      i = text.indexOf("\n", i);
+      if (i < 0) {
+        return text.length;
+      }
+    } else if (!close && WORD_BOUNDARY_RE.test(c)) {
+      return i;
+    }
+  }
+  return text.length;
+}
+
+function valueEnd(
+  text: string,
+  offset: number,
+  separator: string,
+  scheme: boolean
+) {
+  if (scheme || separator.endsWith(":")) {
+    HEADER_RE.lastIndex = offset;
+    return HEADER_RE.test(text) ? HEADER_RE.lastIndex : offset;
+  }
+  return shellValueEnd(text, offset, separator.startsWith(":"));
+}
 
 // Lowercase "basic" is common in prose. Treat it as a scheme in value position.
 function isAuthScheme(name: string, text: string, index: number): boolean {
@@ -77,17 +141,16 @@ export function sanitizeAuditText(input: string): string {
     }
     const name = match[1]!;
     const separator = match[2]!.trim();
-    const scheme = isAuthScheme(name, text, match.index);
+    const scheme = !separator && isAuthScheme(name, text, match.index);
     const assignment = separator || FLAG_RE.test(name);
     if (!(scheme || (assignment && SECRET_KEY_RE.test(name)))) {
       continue;
     }
     const offset = match.index + match[0].length;
-    const value = scheme || separator.includes(":") ? HEADER_RE : WORD_RE;
-    value.lastIndex = offset;
-    if (value.test(text)) {
+    const end = valueEnd(text, offset, separator, scheme);
+    if (end > offset) {
       output += text.slice(start, offset) + REDACTED;
-      start = value.lastIndex;
+      start = end;
     }
   }
   return output + text.slice(start);
