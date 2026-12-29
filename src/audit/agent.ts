@@ -14,7 +14,7 @@ import { redactInlineSecretTokens } from "../util/secret-patterns";
 import {
   mcpDefinitions,
   mcpSafeText,
-  sanitizeAuditJson,
+  sanitizeAuditFile,
   sanitizeAuditText,
 } from "./agent-input";
 import {
@@ -319,9 +319,7 @@ async function readSkillBundle(
     const raw = rawBytes.toString("utf8");
     included.push({
       rel: candidate.rel,
-      content: candidate.path.endsWith(".json")
-        ? sanitizeAuditJson(raw)
-        : sanitizeAuditText(raw),
+      content: sanitizeAuditFile(candidate.path, raw),
     });
   }
 
@@ -348,11 +346,7 @@ async function readAssetBundle(
     return "";
   }
   // Truncating first can turn valid JSON into an unparseable fragment.
-  const text =
-    asset.format === "json"
-      ? sanitizeAuditJson(trackedText)
-      : sanitizeAuditText(trackedText);
-  return text.slice(0, 200_000);
+  return sanitizeAuditFile(asset.path, trackedText).slice(0, 200_000);
 }
 
 type PerItemOutput = {
@@ -1250,6 +1244,7 @@ export async function evaluateAgentAudit(opts?: {
   const skills = selectPreferredSkillInstance(skillInstances, canonicalRoot);
 
   // Collect MCP servers from all configs (best-effort), but prefer canonical store definitions.
+  const omittedConfigs = new Map<string, string>();
   const mcpByName = new Map<
     string,
     { name: string; sourceId: string; path: string; definition: unknown }
@@ -1276,7 +1271,14 @@ export async function evaluateAgentAudit(opts?: {
       } catch {
         continue;
       }
-      for (const [name, definition] of mcpDefinitions(text, toml)) {
+      const definitions = mcpDefinitions(text, toml);
+      // Keep known server names addressable even if their file is malformed.
+      if (!(definitions || cfg.servers?.length)) {
+        omittedConfigs.set(cfg.path, src.id);
+        continue;
+      }
+      for (const [name, definition] of definitions ??
+        (cfg.servers ?? []).map((server) => [server, null] as const)) {
         const existing = mcpByName.get(name);
         if (!existing || mcpScore(cfg.path) > mcpScore(existing.path)) {
           mcpByName.set(name, {
@@ -1364,6 +1366,15 @@ export async function evaluateAgentAudit(opts?: {
   }
 
   if (!requestedParsed) {
+    for (const [path, sourceId] of omittedConfigs) {
+      items.push({
+        type: "asset",
+        item: `mcp-config:${basename(path)}`,
+        path,
+        sourceId,
+        content: "[content omitted: invalid MCP configuration]",
+      });
+    }
     for (const a of assets.sort(
       (x, y) => x.item.localeCompare(y.item) || x.path.localeCompare(y.path)
     )) {

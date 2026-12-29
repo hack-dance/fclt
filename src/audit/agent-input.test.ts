@@ -7,7 +7,7 @@ import { evaluateAgentAudit } from "./agent";
 async function capturePrompts(
   files: Record<string, string>,
   tool: "claude" | "codex" = "claude"
-): Promise<string> {
+): Promise<string[]> {
   const dir = await mkdtemp(join(tmpdir(), "audit-input-"));
   const home = join(dir, "home");
   try {
@@ -28,7 +28,7 @@ async function capturePrompts(
         });
       },
     });
-    return prompts.join("\n");
+    return prompts;
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -77,8 +77,10 @@ echo done`,
 };
 
 let prompts: string;
+let captured: string[];
 beforeAll(async () => {
-  prompts = await capturePrompts(fixtures, "codex");
+  captured = await capturePrompts(fixtures, "codex");
+  prompts = captured.join("\n");
 }, 30_000);
 
 for (const label of [
@@ -104,6 +106,12 @@ for (const label of [
 }
 
 test("agent prompts retain useful context and explain omissions", () => {
+  const demo = captured.find((prompt) => prompt.includes("name: mcp:demo\n"));
+  expect(demo).toContain("SERVICE_TOKEN");
+  const malformed = captured.find((prompt) =>
+    prompt.includes("settings.local.json")
+  );
+  expect(malformed).toContain("omitted");
   for (const visible of [
     "demo-server",
     "local-server",
@@ -132,11 +140,65 @@ test("agent prompts retain useful context and explain omissions", () => {
 });
 
 test("agent prompt explains omitted invalid TOML", async () => {
-  const prompt = await capturePrompts({
+  const [prompt] = await capturePrompts({
     ".codex/config.toml":
       '[mcp_servers.broken]\nenv = { SERVICE_TOKEN = "fixture-broken"',
   });
   expect(prompt).toContain("mcp:broken");
   expect(prompt).not.toContain("fixture-broken");
   expect(prompt).toContain("omitted");
+}, 15_000);
+
+test("agent prompts keep commands and public URLs around inline values", async () => {
+  const inputs = await capturePrompts({
+    ".ai/skills/demo/SKILL.md": "Run the helper",
+    ".ai/skills/demo/scripts/demo.sh": `SERVICE_TOKEN=fixture-leading run-first
+SERVICE_TOKEN=fixture-chain; run-second
+export SERVICE_TOKEN="prefix"fixture-suffix
+curl -H "Authorization: Bearer fixture-header" https://keycloak:8080/mcp
+curl -H "X-Auth: Basic fixture-basic" https://example.com/end
+echo "\${API_KEY:-fixture-default}" && run-third`,
+    ".ai/skills/demo/references/more.yaml": `nested:
+  private_key: |2- # example
+    first
+
+    fixture-block
+  api_keys:
+    - fixture-list
+  service_token: "first
+    fixture-quote"
+  sibling: visible`,
+    ".ai/skills/demo/references/extra.JSONC": '{"TOKEN": "fixture-broken"',
+    ".ai/mcp/mcp.json": JSON.stringify({
+      mcpServers: {
+        extra: {
+          args: ["--api.key", "fixture-dot", "--http:token", "fixture-colon"],
+          url: "https://fixture-user:fixture-pass@example.com/api?token=fixture-query",
+        },
+      },
+    }),
+  });
+  const prompt = inputs.join("\n");
+  expect(prompt).not.toContain("fixture-");
+  for (const visible of [
+    "run-first",
+    "run-second",
+    "run-third",
+    "https://keycloak:8080/mcp",
+    "https://example.com/end",
+    "example.com/api",
+    "visible",
+    "omitted",
+  ]) {
+    expect(prompt).toContain(visible);
+  }
+}, 15_000);
+
+test("agent prompt explains omitted malformed MCP JSON", async () => {
+  const [prompt] = await capturePrompts({
+    ".ai/mcp/mcp.json": '{"mcpServers": {"demo": "fixture-invalid"',
+  });
+  expect(prompt).toContain("mcp.json");
+  expect(prompt).toContain("omitted");
+  expect(prompt).not.toContain("fixture-invalid");
 }, 15_000);

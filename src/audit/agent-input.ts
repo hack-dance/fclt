@@ -1,53 +1,79 @@
+import { parse as parseYaml } from "yaml";
 import { extractServersObject } from "../mcp-config";
-import { extractCodexTomlMcpServerNames } from "../util/codex-toml";
 import { parseJsonLenient } from "../util/json";
 import { redactInlineSecretTokens } from "../util/secret-patterns";
 
 const SECRET_KEY_RE =
   /token|key|secret|pass|bearer|authorization|cookie|credential/i;
-const FLAG_RE = /^--?[\w-]+$/;
+const FLAG_RE = /^--?[\w.:-]+$/;
 const REDACTED = "<redacted>";
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-// Match the name first so a long non-secret word is only scanned once.
-const NAME_RE = /(?<![\w-])([\w-]+)(["']?[ \t]*(?:\+?=|:)[ \t]*|[ \t]+)/g;
-const VALUE_RE =
-  /(?:(?:Basic|Bearer)[ \t]+)?(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|(?:\\.|[^\s;&|\\])+)/iy;
-const FIELD_RE = /[|>][+-]?\d?[ \t]*(?:\r?\n[ \t]+[^\r\n]*)+|[^\r\n]+/y;
+// A field at the start of a line may have a nested or multiline YAML value.
+// Only consume more deeply indented lines, leaving sibling fields visible.
+const LINE_BREAK_RE = /\r?\n/;
+const FIELD_RE = /^([ \t]*(?:-[ \t]+)?)(["']?[\w.-]+["']?[ \t]*:)(?=[ \t]|$)/;
+function maskFields(input: string): string {
+  const lines: string[] = [];
+  let hiddenIndent: number | undefined;
+  for (const line of input.split(LINE_BREAK_RE)) {
+    if (hiddenIndent !== undefined) {
+      const content = line.trimStart();
+      if (!content || line.length - content.length > hiddenIndent) {
+        continue;
+      }
+      hiddenIndent = undefined;
+    }
+    const field = FIELD_RE.exec(line);
+    if (field && SECRET_KEY_RE.test(field[2]!)) {
+      lines.push(`${field[0]} ${REDACTED}`);
+      hiddenIndent = field[1]!.length;
+    } else {
+      lines.push(line);
+    }
+  }
+  return lines.join("\n");
+}
+
+// Scan names separately so a long non-secret word is only scanned once.
+const NAME_RE =
+  /(?<![\w.-])([\w.-]+)(["']?[ \t]*(?:\+?=|:(?=[ \t])|:-)[ \t]*|[ \t]+)/g;
+const WORD_RE =
+  /(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|[^\s;&|"'\\])+|["'][^\r\n]*/y;
+const HEADER_RE = /(?:(?:Basic|Bearer)[ \t]+)?[^\s"';|&}]+/iy;
+const AUTH_SCHEME_RE = /^(?:Basic|Bearer)$/i;
 const URL_USERINFO_RE = /(:\/\/)[^\s/?#@]+@/g;
-const LEADING_ASSIGNMENT_RE = /^([\w-]+)[ \t]*=.*$/gm;
 
 export function sanitizeAuditText(input: string): string {
-  const text = redactInlineSecretTokens(input).replace(
+  const text = maskFields(redactInlineSecretTokens(input)).replace(
     URL_USERINFO_RE,
     "$1<redacted>@"
   );
   let output = "";
   let start = 0;
   for (const match of text.matchAll(NAME_RE)) {
-    const name = match[1]!;
-    if (match.index < start || !SECRET_KEY_RE.test(name)) {
+    if (match.index < start) {
       continue;
     }
-    if (!(match[2]?.trim() || FLAG_RE.test(name))) {
+    const name = match[1]!;
+    const separator = match[2]!.trim();
+    const scheme = AUTH_SCHEME_RE.test(name);
+    const assignment = separator || FLAG_RE.test(name);
+    if (!(scheme || (assignment && SECRET_KEY_RE.test(name)))) {
       continue;
     }
     const offset = match.index + match[0].length;
-    const value = match[2]?.includes(":") ? FIELD_RE : VALUE_RE;
+    const value = scheme || separator.includes(":") ? HEADER_RE : WORD_RE;
     value.lastIndex = offset;
     if (value.test(text)) {
       output += text.slice(start, offset) + REDACTED;
       start = value.lastIndex;
     }
   }
-  // Preserve the original whole-line masking for unquoted values with spaces.
-  return (output + text.slice(start)).replace(
-    LEADING_ASSIGNMENT_RE,
-    (line, name) => (SECRET_KEY_RE.test(name) ? `${name}=${REDACTED}` : line)
-  );
+  return output + text.slice(start);
 }
 
 function sanitizeArray(values: unknown[]): unknown[] {
@@ -59,6 +85,13 @@ function sanitizeArray(values: unknown[]): unknown[] {
       SECRET_KEY_RE.test(previous)
     ) {
       return REDACTED;
+    }
+    if (typeof value === "string" && value.startsWith("-")) {
+      const equals = value.indexOf("=");
+      const flag = value.slice(0, equals);
+      if (equals > 0 && FLAG_RE.test(flag) && SECRET_KEY_RE.test(flag)) {
+        return `${flag}=${REDACTED}`;
+      }
     }
     return sanitizeJsonSecrets(value);
   });
@@ -82,18 +115,28 @@ function sanitizeJsonSecrets(value: unknown): unknown {
   );
 }
 
-export function sanitizeAuditJson(text: string): string {
+const JSON_FILE_RE = /\.jsonc?$/i;
+const YAML_FILE_RE = /\.ya?ml$/i;
+
+export function sanitizeAuditFile(path: string, text: string): string {
+  const yaml = YAML_FILE_RE.test(path);
+  if (!(yaml || JSON_FILE_RE.test(path))) {
+    return sanitizeAuditText(text);
+  }
   try {
-    return JSON.stringify(sanitizeJsonSecrets(parseJsonLenient(text)), null, 2);
+    const parsed: unknown = yaml
+      ? parseYaml(text, { logLevel: "silent", maxAliasCount: 0 })
+      : parseJsonLenient(text);
+    return JSON.stringify(sanitizeJsonSecrets(parsed), null, 2);
   } catch {
-    return "[content omitted: could not process JSON]";
+    return `[content omitted: could not process ${yaml ? "YAML" : "JSON"}]`;
   }
 }
 
 export function mcpDefinitions(
   text: string,
   toml: boolean
-): [string, unknown][] {
+): [string, unknown][] | null {
   try {
     if (toml) {
       const config: unknown = Bun.TOML.parse(text);
@@ -102,10 +145,7 @@ export function mcpDefinitions(
     }
     return Object.entries(extractServersObject(parseJsonLenient(text)) ?? {});
   } catch {
-    // Keep discovered names addressable without forwarding partial blocks.
-    return toml
-      ? extractCodexTomlMcpServerNames(text).map((name) => [name, null])
-      : [];
+    return null;
   }
 }
 
@@ -134,7 +174,7 @@ export function mcpSafeText(definition: unknown): string {
     .filter(isObject)
     .flatMap(Object.keys);
   if (headerKeys.length) {
-    out.headerKeys = headerKeys.sort();
+    out.headerKeys = [...new Set(headerKeys)].sort();
   }
   if (isObject(definition.vendorExtensions)) {
     out.vendorKeys = Object.keys(definition.vendorExtensions).sort();
