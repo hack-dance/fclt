@@ -25,6 +25,7 @@ import {
   facultRootDir,
   facultStateDir,
   legacyExternalFacultStateDir,
+  pathsPhysicallyEquivalent,
 } from "./paths";
 import { type McpConfig, type ScanResult, scan } from "./scan";
 import type {
@@ -311,7 +312,7 @@ async function buildMcpLocations(
   for (const item of items) {
     const configPath = item.config.path;
     // The default scan includes the registry itself. It is never an import.
-    if (configPath === consolidatedPath) {
+    if (pathsPhysicallyEquivalent(configPath, consolidatedPath)) {
       continue;
     }
     const modified = await lastModified(configPath);
