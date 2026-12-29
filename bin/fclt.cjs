@@ -9,6 +9,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
+const { pipeline } = require("node:stream/promises");
+
 const pkg = require("../package.json");
 
 const REPO_OWNER = "hack-dance";
@@ -344,18 +346,10 @@ async function download(url, destinationPath) {
           return;
         }
 
-        const file = fs.createWriteStream(destinationPath);
-        response.pipe(file);
-        file.on("finish", () => {
-          file.close((err) => {
-            if (err) {
-              reject(err);
-              return;
-            }
-            resolve(undefined);
-          });
-        });
-        file.on("error", (err) => reject(err));
+        pipeline(response, fs.createWriteStream(destinationPath)).then(
+          resolve,
+          reject
+        );
       }
     );
 

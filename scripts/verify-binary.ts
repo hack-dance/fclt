@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 
+import { rmSync } from "node:fs";
 import { mkdir, mkdtemp, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -10,7 +11,12 @@ const repoRoot = resolve(import.meta.dir, "..");
 const defaultBinary =
   process.platform === "win32" ? "dist/fclt.exe" : "dist/fclt";
 const binaryPath = resolve(repoRoot, process.argv[2] ?? defaultBinary);
-const tempHome = await mkdtemp(join(tmpdir(), "fclt-binary-verify-"));
+async function verificationDirectory(prefix: string) {
+  const dir = await mkdtemp(join(tmpdir(), prefix));
+  process.once("exit", () => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+const tempHome = await verificationDirectory("fclt-binary-verify-");
 const tempProcessTmp = join(tempHome, "tmp");
 const legacyManagedMutationFlag = "--allow-legacy-managed-mutation";
 await mkdir(tempProcessTmp, { recursive: true });
@@ -409,8 +415,8 @@ if (process.platform !== "win32") {
 
 const auditSource = join(tempHome, "audit-source");
 const auditSkill = join(auditSource, "skills", "compiled-audit", "SKILL.md");
-const auditReportRoot = await mkdtemp(
-  join(tmpdir(), "fclt-binary-audit-reports-")
+const auditReportRoot = await verificationDirectory(
+  "fclt-binary-audit-reports-"
 );
 await mkdir(dirname(auditSkill), { recursive: true });
 await Bun.write(auditSkill, "# Compiled Audit\n\nReview safely.\n");

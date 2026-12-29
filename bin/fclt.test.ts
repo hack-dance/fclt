@@ -340,3 +340,64 @@ it("dispatches the facult alias to the shared launcher and preserves arguments a
   expect(JSON.parse(stdout)).toEqual(["protocol", "--json"]);
   expect(stderr).toBe("");
 });
+
+it("falls back to source after downloads end prematurely", async () => {
+  const { env, homeDir } = await launcherFixture("launcher-abort-");
+  const preload = join(homeDir, "abort.cjs");
+  await writeFile(
+    preload,
+    `
+const { PassThrough } = require("node:stream");
+const { EventEmitter } = require("node:events");
+const wait = global.setTimeout;
+global.setTimeout = (callback, delay, ...args) => wait(callback, delay === 5000 ? 0 : delay, ...args);
+require("node:https").get = (_, options, callback) => {
+  const response = new PassThrough();
+  response.statusCode = 200;
+  callback(response);
+  response.write("partial");
+  setImmediate(() => {
+    response.emit("aborted");
+    response.destroy();
+  });
+  return new EventEmitter();
+};
+`
+  );
+  const result = Bun.spawnSync(
+    [
+      "node",
+      "--require",
+      preload,
+      join(import.meta.dir, "fclt.cjs"),
+      "status",
+      "--json",
+    ],
+    { cwd: homeDir, env, timeout: 8000 }
+  );
+  expect(result.exitCode).toBe(0);
+  expect(result.stderr.toString()).toContain(
+    "falling back to Bun source entry"
+  );
+  expect(JSON.parse(result.stdout.toString())).toBeTruthy();
+}, 10_000);
+
+it("preserves an existing compatibility command without --force", async () => {
+  const { env, homeDir } = await launcherFixture("install-alias-");
+  const bin = join(homeDir, "bin");
+  const alias = join(bin, "facult");
+  await mkdir(bin);
+  await writeFile(alias, "unrelated\n");
+  const result = Bun.spawnSync(
+    [
+      process.execPath,
+      join(repoRoot, "scripts", "install-cli.ts"),
+      "--mode=dev",
+      `--dir=${bin}`,
+    ],
+    { cwd: homeDir, env }
+  );
+  expect(await Bun.file(alias).text()).toBe("unrelated\n");
+  expect(result.exitCode).not.toBe(0);
+  expect(await Bun.file(join(bin, "fclt")).exists()).toBe(false);
+});
