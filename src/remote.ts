@@ -87,7 +87,10 @@ import {
 import { canonicalProjectRoot } from "./repository-identity";
 import { validateSnippetMarkerName } from "./snippets";
 import { loadSourceTrustState, type SourceTrustLevel } from "./source-trust";
-import { GIT_READ_CONFIG_ARGS } from "./util/git-environment";
+import {
+  GIT_READ_CONFIG_ARGS,
+  withoutLocalGitEnvironment,
+} from "./util/git-environment";
 import { parseJsonLenient } from "./util/json";
 
 const REMOTE_STATE_VERSION = 1;
@@ -702,7 +705,7 @@ function parseSourceTrustLevel(raw: unknown): SourceTrustLevel | undefined {
 function renderTemplate(text: string, values: Record<string, string>): string {
   let out = text;
   for (const [k, v] of Object.entries(values)) {
-    out = out.replaceAll(`{{${k}}}`, v);
+    out = out.replaceAll(`{{${k}}}`, () => v);
   }
   return out;
 }
@@ -851,6 +854,7 @@ function runGitCommand(
   try {
     const result = spawnSync("git", [...GIT_READ_CONFIG_ARGS, ...args], {
       cwd,
+      env: withoutLocalGitEnvironment(),
       encoding: "utf8",
       maxBuffer: 1_000_000,
     });
@@ -1037,8 +1041,15 @@ async function resolveAutomationScopeInputs(opts: {
   projectRoot: string | null;
   cwds: string[] | null;
 }> {
-  const parsedRequestedScope = parseAutomationScope(opts.requestedScope);
-  if (opts.requestedScope && !parsedRequestedScope) {
+  const explicitScope = parseAutomationScope(opts.requestedScope);
+  const parsedRequestedScope =
+    explicitScope ??
+    (opts.requestedProjectRoot
+      ? "project"
+      : opts.requestedCwdsArray?.length
+        ? "wide"
+        : null);
+  if (opts.requestedScope && !explicitScope) {
     throw new Error(`Unsupported automation scope: ${opts.requestedScope}`);
   }
 
@@ -2244,6 +2255,11 @@ export async function scaffoldBuiltinOperatingModelPack(args: {
 }
 
 function compareVersions(a: string, b: string): number {
+  try {
+    return Bun.semver.order(a, b);
+  } catch {
+    // Some registries use non-semver version labels.
+  }
   const aTokens = (a.match(VERSION_TOKEN_RE) ?? []).map((t) => t.toLowerCase());
   const bTokens = (b.match(VERSION_TOKEN_RE) ?? []).map((t) => t.toLowerCase());
   const n = Math.max(aTokens.length, bTokens.length);
@@ -3891,6 +3907,21 @@ export async function sourcesCommand(
   });
 }
 
+function firstPositional(
+  argv: string[],
+  valueFlags: string[]
+): string | undefined {
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg && valueFlags.includes(arg)) {
+      i += 1;
+    } else if (arg && !arg.startsWith("-")) {
+      return arg;
+    }
+  }
+  return undefined;
+}
+
 export async function searchCommand(
   argv: string[],
   ctx: RemoteCommandContext = {}
@@ -3904,7 +3935,7 @@ export async function searchCommand(
     printSearchHelp();
     return;
   }
-  const query = argv.find((arg) => arg && !arg.startsWith("-"));
+  const query = firstPositional(argv, ["--index", "--limit"]);
   if (!query) {
     console.error("search requires a query");
     process.exitCode = 1;
@@ -3982,7 +4013,7 @@ export async function installCommand(
     printInstallHelp();
     return;
   }
-  const ref = argv.find((arg) => arg && !arg.startsWith("-"));
+  const ref = firstPositional(argv, ["--as"]);
   if (!ref) {
     console.error("install requires a ref like <index:item>");
     process.exitCode = 1;
@@ -4232,7 +4263,8 @@ export async function templatesCommand(
         type: "automation",
         title: item.title,
         description: item.description,
-        version: "wide",
+        version: "",
+        scope: item.scope,
       })),
     ];
     if (json) {
@@ -4249,7 +4281,7 @@ export async function templatesCommand(
             lines: renderCatalog(
               rows.map((row) => ({
                 title: row.id,
-                meta: `${row.type} • ${row.version}`,
+                meta: `${row.type} • ${"scope" in row ? row.scope : row.version}`,
                 description: row.description || row.title,
               }))
             ),

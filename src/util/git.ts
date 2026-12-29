@@ -1,6 +1,9 @@
 import { realpath } from "node:fs/promises";
 import { dirname, relative } from "node:path";
-import { GIT_READ_CONFIG_ARGS } from "./git-environment";
+import {
+  GIT_READ_CONFIG_ARGS,
+  withoutLocalGitEnvironment,
+} from "./git-environment";
 
 export type GitPathExposure =
   | {
@@ -22,6 +25,7 @@ async function runGit(
   const proc = Bun.spawn({
     cmd: [gitBinary, ...GIT_READ_CONFIG_ARGS, ...args],
     cwd,
+    env: withoutLocalGitEnvironment(),
     stdout: "pipe",
     stderr: "pipe",
   });

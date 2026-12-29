@@ -112,16 +112,16 @@ export async function sourcesCommand(args: {
   builtinIndexName: string;
 }) {
   const [sub = "list", ...rest] = args.argv;
-  if (
-    sub === "--help" ||
-    sub === "-h" ||
-    sub === "help" ||
-    (sub !== "list" && !SOURCE_POLICY_ACTIONS.has(sub))
-  ) {
+  if (sub === "--help" || sub === "-h" || sub === "help") {
     printSourcesHelp({ builtinIndexName: args.builtinIndexName });
     return;
   }
 
+  if (sub !== "list" && !SOURCE_POLICY_ACTIONS.has(sub)) {
+    console.error(`Unknown sources command: ${sub}`);
+    process.exitCode = 2;
+    return;
+  }
   const home = args.ctx?.homeDir ?? homedir();
   const cwd = args.ctx?.cwd ?? process.cwd();
   const json = rest.includes("--json");
