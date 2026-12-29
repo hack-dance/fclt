@@ -215,6 +215,36 @@ async function snapshotFiles(root: string): Promise<[string, string][]> {
 }
 
 describe("zero-config setup", () => {
+  it("rejects a mistyped dry run before creating setup files", async () => {
+    const home = await tempHome("fclt-setup-typo-");
+    const result = await runCli({
+      home,
+      cwd: home,
+      argv: ["setup", "--dryrun", "--no-codex-plugin"],
+    });
+    expect({ code: result.code, files: await readdir(home) }).toEqual({
+      code: 2,
+      files: [],
+    });
+    expect(result.stderr).toContain("--dryrun");
+  });
+
+  it("reports project readiness for an existing project directory", async () => {
+    const home = await tempHome("fclt-setup-existing-");
+    const repo = await initRepo(home);
+    await mkdir(join(repo, ".ai"));
+    const result = await runCli({
+      home,
+      cwd: repo,
+      argv: ["setup", "--include-project", "--json", "--no-codex-plugin"],
+    });
+    const report = JSON.parse(result.stdout);
+    expect(result.code).toBe(report.health === "blocked" ? 1 : 0);
+    expect(report.readiness.project).toMatchObject({
+      rootDir: join(repo, ".ai"),
+    });
+  });
+
   it("dry-runs a fresh isolated home without writing or failing", async () => {
     const home = await tempHome("fclt-setup-dry-");
     const repo = await initRepo(home);

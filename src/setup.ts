@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { refreshAiReviewArtifacts } from "./ai";
@@ -160,7 +161,8 @@ export async function bootstrapFclt(
 
   const [globalReadiness, projectReadiness] = await Promise.all([
     buildDoctorReport({ cwd, homeDir, rootArg: globalRoot, scope: "global" }),
-    projectRoot && (await Bun.file(projectRoot).exists())
+    projectRoot &&
+    statSync(projectRoot, { throwIfNoEntry: false })?.isDirectory()
       ? buildDoctorReport({
           cwd,
           homeDir,
@@ -270,6 +272,23 @@ export async function setupCommand(argv: string[]): Promise<void> {
   if (args[0] === "codex-plugin") {
     const { setupCommand: pluginSetupCommand } = await import("./manage");
     await pluginSetupCommand(args);
+    return;
+  }
+
+  const options = new Set([
+    "--dry-run",
+    "--json",
+    "--include-project",
+    "--global-only",
+    "--no-codex-plugin",
+    "--no-codex-install",
+  ]);
+  const unknownOption = args.find(
+    (arg) => arg.startsWith("-") && !options.has(arg)
+  );
+  if (unknownOption) {
+    console.error(`Unknown setup option: ${unknownOption}`);
+    process.exitCode = 2;
     return;
   }
 

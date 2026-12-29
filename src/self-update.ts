@@ -277,17 +277,14 @@ export function parseSelfUpdateArgs(argv: string[]): ParsedArgs {
       dryRun = true;
       continue;
     }
-    if (arg === "--version") {
-      const next = argv[i + 1];
-      if (!next) {
+    if (arg === "--version" || arg.startsWith("--version=")) {
+      const next = (
+        arg === "--version" ? argv[++i] : arg.slice("--version=".length)
+      )?.trim();
+      if (!next || next.startsWith("-")) {
         throw new Error("--version requires a value.");
       }
-      requestedVersion = next.trim();
-      i += 1;
-      continue;
-    }
-    if (arg.startsWith("--version=")) {
-      requestedVersion = arg.slice("--version=".length).trim();
+      requestedVersion = next;
       continue;
     }
     throw new Error(`Unknown option: ${arg}`);
@@ -321,6 +318,9 @@ export function detectInstallMethod(
     context.envInstallMethod ?? process.env.FACULT_INSTALL_METHOD?.trim();
   if (envMethod === "script-dev" || envMethod === "script-bin") {
     return envMethod;
+  }
+  if (envMethod === "npm-source-fallback") {
+    return "npm-binary-cache";
   }
   if (envMethod === "npm-binary-cache" || envMethod === "mise-npm") {
     return envMethod;
