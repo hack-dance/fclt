@@ -1529,6 +1529,66 @@ describe("ai writeback", () => {
     ]);
   });
 
+  async function projectSnippetProposal() {
+    tempHome = await makeTempHome();
+    process.env.HOME = tempHome;
+    const rootDir = join(tempHome, "work", "repo", ".ai");
+    const args = { homeDir: tempHome, rootDir };
+    const target = join(rootDir, "snippets", "testing.md");
+    await mkdir(dirname(target), { recursive: true });
+    await writeGraph(tempHome, rootDir, {
+      version: 1,
+      generatedAt: "2026-03-18T00:00:00.000Z",
+      nodes: {},
+      edges: [],
+    });
+    await addWriteback({
+      ...args,
+      kind: "reusable_pattern",
+      summary: "Run the focused tests first.",
+      suggestedDestination: "@project/snippets/testing.md",
+      evidence: proposalEvidence("snippet"),
+    });
+    const [proposal] = await proposeEvolution(args);
+    return { args, target, id: proposal!.id, kind: proposal!.kind };
+  }
+
+  it("refuses to draft a standalone snippet over an existing file", async () => {
+    const { args, target, id, kind } = await projectSnippetProposal();
+    expect(kind).toBe("extract_snippet");
+    await Bun.write(target, "# Original snippet\n");
+    await expect(draftProposal(id, args)).rejects.toThrow("already exists");
+    expect(await readFile(target, "utf8")).toBe("# Original snippet\n");
+    expect((await showProposal(id, args))?.status).toBe("proposed");
+  });
+
+  it.each([
+    "",
+    "# Original snippet\n",
+  ])("preserves a file created after drafting a standalone snippet (%j)", async (contents) => {
+    const { args, target, id } = await projectSnippetProposal();
+    await draftProposal(id, args);
+    await Bun.write(target, contents);
+    await expect(applyProposal(id, args)).rejects.toThrow("already exists");
+    expect(await readFile(target, "utf8")).toBe(contents);
+    expect((await showProposal(id, args))?.status).toBe("drafted");
+  });
+
+  it("writes exactly the previewed standalone snippet", async () => {
+    const { args, target, id } = await projectSnippetProposal();
+    const drafted = await draftProposal(id, args);
+    const patch = await readFile(drafted.draftRefs[1]!, "utf8");
+    expect(patch).toContain("@@ -0,0 +1,");
+    const preview = patch
+      .split("\n")
+      .slice(3)
+      .filter((line) => line.startsWith("+"))
+      .map((line) => line.slice(1))
+      .join("\n");
+    await applyProposal(id, args);
+    expect(await readFile(target, "utf8")).toBe(`${preview}\n`);
+  });
+
   it("classifies agent targets as high-risk agent proposals", async () => {
     tempHome = await makeTempHome();
     process.env.HOME = tempHome;
