@@ -73,7 +73,8 @@ if [ $STASHED -eq 0 ]; then
   fi
 
   # Replay only the unstaged delta on top of the formatted index.
-  if ! git diff --binary "$HOOK_STASH^2" "$HOOK_STASH" | git apply; then
+  if ! git diff --binary --no-ext-diff --no-textconv --no-color \
+    --src-prefix=a/ --dst-prefix=b/ "$HOOK_STASH^2" "$HOOK_STASH" | git apply --whitespace=nowarn; then
     # Formatting overlapped an unstaged edit. Recover the original split.
     git restore --source="$HOOK_STASH" --worktree -- .
     git read-tree "$HOOK_STASH^2"

@@ -204,3 +204,20 @@ test("pre-commit stages formatter changes and restores a separate edit", async (
   expect(await readFile(join(repoDir, "base.txt"), "utf8")).toBe("unstaged\n");
   expect(await git("rev-parse", "refs/stash")).toBe(stash);
 });
+
+test("pre-commit restores nested edits with diff.noprefix enabled", async () => {
+  const { repoDir, git, stash, hook } = await fixture(false);
+  const nested = join(repoDir, "src", "base.txt");
+  await mkdir(join(repoDir, "src"));
+  await writeFile(nested, "base\n");
+  await git("add", "src/base.txt");
+  await git("commit", "-qm", "nested file", "--", "src/base.txt");
+  await git("config", "diff.noprefix", "true");
+  await writeFile(nested, "unstaged\n");
+  const result = await hook();
+  expect(result.code, result.stderr).toBe(0);
+  expect(await readFile(nested, "utf8")).toBe("unstaged\n");
+  expect(await readFile(join(repoDir, "base.txt"), "utf8")).toBe("base\n");
+  expect(await git("diff", "--cached", "--name-only")).toBe("staged.txt");
+  expect(await git("rev-parse", "refs/stash")).toBe(stash);
+});
