@@ -1,12 +1,20 @@
 import { afterEach, expect, test } from "bun:test";
 import { closeSync, constants, readFileSync, writeSync } from "node:fs";
-import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { listWritebacks } from "./ai";
 import { AiDirectoryBoundary, aiPathWithin } from "./ai-boundary";
 import {
   appendAiJsonLine,
+  createAiLock,
   readAiText,
   withAiMutationScope,
   writeAiText,
@@ -145,3 +153,41 @@ test("guarded index reads retain the same root identity across files", async () 
     );
   });
 });
+
+test.skipIf(process.platform !== "linux")(
+  "a failed AI lock write releases the file for the next writer",
+  async () => {
+    const home = await directoryFixture();
+    const root = join(home, ".ai");
+    await mkdir(root);
+    const path = join(root, "verify.lock");
+    const script = `
+   import { createAiLock } from "./src/ai-filesystem";
+   const [path,home,root] = process.argv.slice(1);
+   try {
+     await createAiLock(path,"first",home,root);
+   } catch (error) {
+     console.log(error.code);
+   }
+ `;
+    const result = Bun.spawnSync(
+      [
+        "sh",
+        "-c",
+        'trap "" XFSZ && ulimit -f 0 && exec "$@"',
+        "lock-test",
+        process.execPath,
+        "-e",
+        script,
+        path,
+        home,
+        root,
+      ],
+      { cwd: join(import.meta.dir, "..") }
+    );
+    expect(result.stdout.toString().trim()).toBe("EFBIG");
+    expect(await readdir(root)).toEqual([]);
+    const release = await createAiLock(path, "next", home, root);
+    release();
+  }
+);

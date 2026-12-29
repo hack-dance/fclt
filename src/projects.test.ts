@@ -1374,7 +1374,7 @@ describe("project enrollment planning", () => {
     expect(await Bun.file(facultMachineStateDir(home, aiRoot)).exists()).toBe(
       false
     );
-    expect(await Bun.file(aiRoot).exists()).toBe(false);
+    expect(await pathEntryExists(aiRoot)).toBe(false);
   });
 
   it("is minimal, exact, no-write, and does not duplicate root guidance", async () => {
@@ -2921,7 +2921,7 @@ describe("project enrollment lifecycle", () => {
     expect(
       await Bun.file(join(selectedState, "journal", "events.jsonl")).exists()
     ).toBe(false);
-    expect(await Bun.file(aiRoot).exists()).toBe(false);
+    expect(await pathEntryExists(aiRoot)).toBe(false);
   });
 
   it("preserves a late legacy writer detected before rename commit", async () => {
@@ -2970,7 +2970,7 @@ describe("project enrollment lifecycle", () => {
     expect(await readFile(legacyJournal, "utf8")).toBe("legacy journal\n");
     expect(await readFile(lateQueue, "utf8")).toBe("late writer\n");
     expect(await pathEntryExists(executionState)).toBe(false);
-    expect(await Bun.file(aiRoot).exists()).toBe(false);
+    expect(await pathEntryExists(aiRoot)).toBe(false);
     expect(
       await Bun.file(plan.machineLocalWrites[0]?.path ?? "").exists()
     ).toBe(false);
@@ -3229,7 +3229,7 @@ describe("project enrollment lifecycle", () => {
         name.includes(".fclt-quarantine-")
       )
     ).toBe(false);
-    expect(await Bun.file(aiRoot).exists()).toBe(false);
+    expect(await pathEntryExists(aiRoot)).toBe(false);
   });
 
   it("rebuilds selected generated overlaps while preserving disjoint state", async () => {
@@ -3321,7 +3321,7 @@ describe("project enrollment lifecycle", () => {
 
     expect(await readFile(legacyIndex, "utf8")).toBe("legacy generated\n");
     expect(await readFile(selectedIndex, "utf8")).toBe("selected generated\n");
-    expect(await Bun.file(aiRoot).exists()).toBe(false);
+    expect(await pathEntryExists(aiRoot)).toBe(false);
   });
 
   it("compensates a disjoint merge when later enrollment fails", async () => {
@@ -3361,7 +3361,7 @@ describe("project enrollment lifecycle", () => {
     expect(
       await Bun.file(join(selectedState, "journal", "events.jsonl")).exists()
     ).toBe(false);
-    expect(await Bun.file(aiRoot).exists()).toBe(false);
+    expect(await pathEntryExists(aiRoot)).toBe(false);
   });
 
   it("compensates completed legacy moves when later enrollment fails", async () => {
@@ -3407,7 +3407,7 @@ describe("project enrollment lifecycle", () => {
     for (const pathValue of selectedPaths) {
       expect(await Bun.file(pathValue).exists()).toBe(false);
     }
-    expect(await Bun.file(aiRoot).exists()).toBe(false);
+    expect(await pathEntryExists(aiRoot)).toBe(false);
   });
 
   it("compensates earlier legacy moves when a later rename fails", async () => {
@@ -3531,7 +3531,7 @@ describe("project enrollment lifecycle", () => {
     expect(await readFile(join(selectedDir, "managed.json"), "utf8")).toBe(
       "selected\n"
     );
-    expect(await Bun.file(aiRoot).exists()).toBe(false);
+    expect(await pathEntryExists(aiRoot)).toBe(false);
   });
 
   it("refuses generated index and graph symlinks without touching their targets", async () => {
@@ -6772,3 +6772,24 @@ describe("project enrollment lifecycle", () => {
     );
   });
 });
+
+for (const flag of ["--max-visits", "--max-results"]) {
+  it(`rejects trailing text for ${flag}`, async () => {
+    const { home } = await makeFixture();
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        join(import.meta.dir, "index.ts"),
+        "projects",
+        "discover",
+        "--root",
+        home,
+        flag,
+        "5abc",
+      ],
+      { cwd: home, env: { ...process.env, HOME: home } }
+    );
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stderr.toString()).toContain("positive integer");
+  });
+}

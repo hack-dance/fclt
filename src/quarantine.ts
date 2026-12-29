@@ -44,7 +44,7 @@ function isSafePathString(p: string): boolean {
 
 async function pathExists(p: string): Promise<boolean> {
   try {
-    await stat(p);
+    await lstat(p);
     return true;
   } catch {
     return false;
@@ -198,6 +198,7 @@ export async function quarantineItems(args: {
 
   await ensureDir(quarantineDir);
 
+  manifest.entries = [];
   for (const e of entries) {
     if (!(await pathExists(e.originalPath))) {
       continue;
@@ -207,6 +208,7 @@ export async function quarantineItems(args: {
     } else {
       await copyTree(e.originalPath, e.quarantinedPath);
     }
+    manifest.entries.push(e);
   }
 
   await Bun.write(
