@@ -8,6 +8,7 @@ import {
   parseFacultConfigText,
 } from "../paths";
 import type { AgentAuditReport } from "./agent";
+import { mergeStaticAndAgentResults } from "./combined-results";
 import {
   type AuditReportReceipt,
   loadVerifiedAuditReportEnvelope,
@@ -38,11 +39,6 @@ interface AuditSafeArgs {
   severity?: Severity;
   source?: AuditSafeSource;
   yes: boolean;
-}
-
-interface FindingSelection {
-  result: AuditItemResult;
-  finding: AuditFinding;
 }
 
 const RULE_ID_PREFIX_RE = /^(static|agent):/;
@@ -346,65 +342,6 @@ function uniqueByKey<T>(items: T[], key: (value: T) => string): T[] {
     }
     seen.add(itemKey);
     out.push(item);
-  }
-  return out;
-}
-
-function keyForResult(result: AuditItemResult): string {
-  return `${result.type}\0${result.item}\0${result.path}`;
-}
-
-function prefixRuleId(
-  finding: AuditFinding,
-  prefix: "static" | "agent"
-): AuditFinding {
-  return finding.ruleId.startsWith(`${prefix}:`)
-    ? finding
-    : { ...finding, ruleId: `${prefix}:${finding.ruleId}` };
-}
-
-function mergeStaticAndAgentResults(args: {
-  static: AuditItemResult[];
-  agent: AuditItemResult[];
-}): AuditItemResult[] {
-  const byKey = new Map<
-    string,
-    { static?: AuditItemResult; agent?: AuditItemResult }
-  >();
-
-  for (const result of args.static) {
-    const key = keyForResult(result);
-    const previous = byKey.get(key) ?? {};
-    byKey.set(key, { ...previous, static: result });
-  }
-  for (const result of args.agent) {
-    const key = keyForResult(result);
-    const previous = byKey.get(key) ?? {};
-    byKey.set(key, { ...previous, agent: result });
-  }
-
-  const out: AuditItemResult[] = [];
-  for (const key of [...byKey.keys()].sort()) {
-    const entry = byKey.get(key);
-    if (!entry) {
-      continue;
-    }
-    if (entry.static && entry.agent) {
-      out.push({
-        ...entry.agent,
-        passed: entry.static.passed && entry.agent.passed,
-        findings: [
-          ...entry.agent.findings.map((finding) =>
-            prefixRuleId(finding, "agent")
-          ),
-          ...entry.static.findings.map((finding) =>
-            prefixRuleId(finding, "static")
-          ),
-        ],
-      });
-      continue;
-    }
-    out.push(entry.agent ?? entry.static!);
   }
   return out;
 }
