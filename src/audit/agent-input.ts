@@ -49,14 +49,36 @@ const HEADER_RE = /(?:(?:Basic|Bearer)[ \t]+)?[^\s"';|&}]+/iy;
 const AUTH_SCHEME_RE = /^(?:Basic|Bearer)$/i;
 const URL_USERINFO_RE = /(:\/\/)[^\s/?#@]+@/g;
 
+// Advance once through the input, keeping track of quotes that opened
+// before a match (for example, a URL in a quoted command argument).
+function lineQuoteTracker(text: string) {
+  let cursor = 0;
+  let quote: string | undefined;
+  return (offset: number) => {
+    while (cursor < offset) {
+      const c = text[cursor++]!;
+      if (c === "\n" || c === quote) {
+        quote = undefined;
+      } else if (c === "\\" && quote !== "'") {
+        cursor++;
+      } else if (!quote && (c === '"' || c === "'" || c === "`")) {
+        quote = c;
+      }
+    }
+    // An unmatched apostrophe in prose must not turn an opening value
+    // quote into an empty match and leave the value visible.
+    return quote === text[offset] ? undefined : quote;
+  };
+}
+
 // Only a top-level separator ends a shell value. If a quote or expansion
 // never closes, withhold the remainder instead of guessing where it ends.
 function shellValueEnd(
   text: string,
   offset: number,
-  parameter: boolean
+  enclosing: string | undefined
 ): number {
-  const closers: string[] = parameter ? ["}"] : [];
+  const closers: string[] = enclosing ? [enclosing] : [];
   SCHEME_RE.lastIndex = offset;
   let i = SCHEME_RE.test(text) ? SCHEME_RE.lastIndex : offset;
   for (; i < text.length; i++) {
@@ -64,7 +86,7 @@ function shellValueEnd(
     const close = closers.at(-1);
     if (c === close) {
       closers.pop();
-      if (parameter && closers.length === 0) {
+      if (enclosing && closers.length === 0) {
         return i;
       }
       continue;
@@ -100,17 +122,9 @@ function shellValueEnd(
   return text.length;
 }
 
-function valueEnd(
-  text: string,
-  offset: number,
-  separator: string,
-  scheme: boolean
-) {
-  if (scheme || separator.endsWith(":")) {
-    HEADER_RE.lastIndex = offset;
-    return HEADER_RE.test(text) ? HEADER_RE.lastIndex : offset;
-  }
-  return shellValueEnd(text, offset, separator.startsWith(":"));
+function headerValueEnd(text: string, offset: number): number {
+  HEADER_RE.lastIndex = offset;
+  return HEADER_RE.test(text) ? HEADER_RE.lastIndex : offset;
 }
 
 // Lowercase "basic" is common in prose. Treat it as a scheme in value position.
@@ -135,6 +149,7 @@ export function sanitizeAuditText(input: string): string {
   );
   let output = "";
   let start = 0;
+  const quoteAt = lineQuoteTracker(text);
   for (const match of text.matchAll(NAME_RE)) {
     if (match.index < start) {
       continue;
@@ -147,7 +162,14 @@ export function sanitizeAuditText(input: string): string {
       continue;
     }
     const offset = match.index + match[0].length;
-    const end = valueEnd(text, offset, separator, scheme);
+    const end =
+      scheme || separator.endsWith(":")
+        ? headerValueEnd(text, offset)
+        : shellValueEnd(
+            text,
+            offset,
+            separator.startsWith(":") ? "}" : quoteAt(offset)
+          );
     if (end > offset) {
       output += text.slice(start, offset) + REDACTED;
       start = end;
@@ -173,11 +195,11 @@ function sanitizeArray(values: unknown[]): unknown[] {
         return `${flag}=${REDACTED}`;
       }
     }
-    return sanitizeJsonSecrets(value);
+    return sanitizeStructuredValue(value);
   });
 }
 
-function sanitizeJsonSecrets(value: unknown): unknown {
+function sanitizeStructuredValue(value: unknown): unknown {
   if (typeof value === "string") {
     return sanitizeAuditText(value);
   }
@@ -190,13 +212,25 @@ function sanitizeJsonSecrets(value: unknown): unknown {
   return Object.fromEntries(
     Object.entries(value).map(([key, item]) => [
       redactInlineSecretTokens(key),
-      SECRET_KEY_RE.test(key) ? REDACTED : sanitizeJsonSecrets(item),
+      SECRET_KEY_RE.test(key) ? REDACTED : sanitizeStructuredValue(item),
     ])
   );
 }
 
-const JSON_FILE_RE = /\.jsonc?$/i;
-const YAML_FILE_RE = /\.ya?ml$/i;
+const STRUCTURED_FORMATS = [
+  { extension: /\.jsonc?$/i, name: "JSON", parse: parseJsonLenient },
+  {
+    extension: /\.toml$/i,
+    name: "TOML",
+    parse: (text: string) => Bun.TOML.parse(text),
+  },
+  {
+    extension: /\.ya?ml$/i,
+    name: "YAML",
+    parse: (text: string): unknown =>
+      parseYaml(text, { logLevel: "error", maxAliasCount: 0 }),
+  },
+];
 const DOTENV_FILE_RE = /^(?:\.env|\.?dotenv)(?:\.|$)|\.env$/i;
 
 export function sanitizeAuditFile(path: string, text: string): string {
@@ -209,17 +243,16 @@ export function sanitizeAuditFile(path: string, text: string): string {
       return "[content omitted: could not process dotenv]";
     }
   }
-  const yaml = YAML_FILE_RE.test(path);
-  if (!(yaml || JSON_FILE_RE.test(path))) {
+  const format = STRUCTURED_FORMATS.find(({ extension }) =>
+    extension.test(path)
+  );
+  if (!format) {
     return sanitizeAuditText(text);
   }
   try {
-    const parsed: unknown = yaml
-      ? parseYaml(text, { logLevel: "error", maxAliasCount: 0 })
-      : parseJsonLenient(text);
-    return JSON.stringify(sanitizeJsonSecrets(parsed), null, 2);
+    return JSON.stringify(sanitizeStructuredValue(format.parse(text)), null, 2);
   } catch {
-    return `[content omitted: could not process ${yaml ? "YAML" : "JSON"}]`;
+    return `[content omitted: could not process ${format.name}]`;
   }
 }
 

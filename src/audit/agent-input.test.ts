@@ -272,3 +272,45 @@ test("agent prompts mask compound shell values and keep following commands", asy
   expect(prompt).not.toContain("actual-password");
   expect(prompt).not.toContain("fixture-");
 }, 15_000);
+
+test("agent prompts preserve text after enclosed assignments", async () => {
+  const [prompt] = await capturePrompts({
+    ".ai/skills/demo/SKILL.md":
+      "Set `TOKEN=fixture-code` first.\nThen run the helper\nDon't set PASSWORD='fixture-prose'",
+    ".ai/skills/demo/scripts/double.sh":
+      'curl "https://example.com?token=fixture-double" && curl "https://example.com/end"',
+    ".ai/skills/demo/scripts/single.sh":
+      "curl 'https://example.com/api?token=fixture-single' https://example.com/next\necho after",
+    ".ai/skills/demo/scripts/echo.sh":
+      'echo "token=fixture-echo" && run-after\necho next-line',
+  });
+  expect(prompt).not.toContain("fixture-");
+  expect(prompt).toContain("`TOKEN=<redacted>` first.\nThen run the helper");
+  expect(prompt).toContain(
+    'token=<redacted>" && curl "https://example.com/end"'
+  );
+  expect(prompt).toContain(
+    "token=<redacted>' https://example.com/next\necho after"
+  );
+  expect(prompt).toContain('token=<redacted>" && run-after\necho next-line');
+}, 15_000);
+
+test("agent prompts process TOML supporting files before selecting values", async () => {
+  const [prompt] = await capturePrompts({
+    ".ai/skills/demo/SKILL.md": "Read the configuration",
+    ".ai/skills/demo/references/config.toml": `API_KEYS = ["first-secret", "second-secret"]
+[service]
+command = "run-service"
+"Authorization" = """Bearer
+fixture-multiline"""
+args = ["--token", "fixture-arg", "--verbose"]`,
+    ".ai/skills/demo/assets/invalid.TOML": 'API_KEYS = ["fixture-broken",',
+  });
+  expect(prompt).toContain("API_KEYS");
+  expect(prompt).toContain("run-service");
+  expect(prompt).toContain("--verbose");
+  expect(prompt).not.toContain("first-secret");
+  expect(prompt).not.toContain("second-secret");
+  expect(prompt).not.toContain("fixture-");
+  expect(prompt).toContain("could not process TOML");
+}, 15_000);
