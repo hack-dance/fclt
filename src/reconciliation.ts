@@ -1675,7 +1675,6 @@ function updateState(args: {
       families[signal.familyId],
       ...(signal.familyAliases ?? []).map((familyId) => families[familyId]),
     ].filter((family): family is NonNullable<typeof family> => Boolean(family));
-    const prior = families[signal.familyId];
     families[signal.familyId] = {
       firstSeenAt:
         mergedFamilies

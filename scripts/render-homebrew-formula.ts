@@ -3,7 +3,6 @@ import { dirname, join, resolve } from "node:path";
 
 const REPO_OWNER = "hack-dance";
 const REPO_NAME = "fclt";
-const FORMULA_NAME = "fclt";
 const LEADING_V_RE = /^v/;
 const NEWLINE_RE = /\r?\n/;
 const SHA256_LINE_RE = /^([a-f0-9]{64})\s+(.+)$/i;

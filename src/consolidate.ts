@@ -71,10 +71,6 @@ type McpConsolidatedObject = CanonicalMcpRegistry;
 
 const CONSOLIDATED_VERSION = 1;
 
-function homePath(home: string, ...parts: string[]): string {
-  return join(home, ...parts);
-}
-
 function formatDate(d: Date | null): string {
   if (!d) {
     return "unknown";

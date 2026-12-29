@@ -660,17 +660,6 @@ function isGeneratedGraph(value: unknown): boolean {
   );
 }
 
-async function fileText(pathValue: string): Promise<string | null> {
-  try {
-    return await readFile(pathValue, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return null;
-    }
-    throw error;
-  }
-}
-
 async function lstatIfExists(pathValue: string) {
   try {
     return await lstat(pathValue);
