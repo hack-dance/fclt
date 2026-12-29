@@ -263,6 +263,33 @@ function toolPayload(response: unknown): {
 }
 
 describe("bundled fclt MCP plugin", () => {
+  it("reports malformed JSON and continues with the next request", () => {
+    const request = lineFrame({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/list",
+      params: {},
+    });
+    const result = Bun.spawnSync(
+      [CONFIGURED_NODE_RUNTIME, ...CONFIGURED_MCP_ARGS],
+      {
+        cwd: facultBuiltinCodexPluginRoot(),
+        env: { ...MCP_BASE_ENV, ...CONFIGURED_MCP_ENV },
+        stdin: Buffer.from(`{broken}\n${request}`),
+      }
+    );
+    expect(result.stderr.toString()).toBe("");
+    expect(result.exitCode).toBe(0);
+    const [error, response] = result.stdout
+      .toString()
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(error).toMatchObject({ id: null, error: { code: -32_700 } });
+    expect(response.id).toBe(3);
+    expect(response.result.tools.length).toBeGreaterThan(0);
+  });
+
   it("forwards explicit external doctor evidence without generating discovery proof", async () => {
     const home = await mkdtemp(join(tmpdir(), "facult-mcp-doctor-evidence-"));
     const stub = join(home, "fclt-stub.cjs");

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   facultBuiltinCodexPluginRoot,
@@ -63,5 +64,53 @@ test("embedded builtin codex plugin assets match source plugin files", async () 
     expect(
       Buffer.from(await Bun.file(join(root, relativePath)).arrayBuffer())
     ).toEqual(Buffer.from(base64, "base64"));
+  }
+});
+
+test("fresh operating-model installs include referenced verification guidance", async () => {
+  const home = await mkdtemp(join(tmpdir(), "builtin-guidance-"));
+  const result = Bun.spawnSync(
+    [
+      process.execPath,
+      join(import.meta.dir, "index.ts"),
+      "templates",
+      "init",
+      "operating-model",
+      "--global",
+    ],
+    { cwd: home, env: { ...process.env, HOME: home } }
+  );
+  expect(result.exitCode, result.stderr.toString()).toBe(0);
+  const dir = join(home, ".ai", "instructions");
+  const missing: string[] = [];
+  for (const name of ["FEEDBACK_LOOPS.md", "VERIFICATION.md"]) {
+    if (!(await Bun.file(join(dir, name)).exists())) {
+      missing.push(name);
+    }
+  }
+  expect(missing).toEqual([]);
+});
+
+test("every pack and plugin asset is embedded", async () => {
+  for (const [root, files] of [
+    [facultBuiltinPackRoot(), BUILTIN_OPERATING_MODEL_FILES],
+    [
+      facultBuiltinCodexPluginRoot(),
+      {
+        ...BUILTIN_FCLT_CODEX_PLUGIN_FILES,
+        ...BUILTIN_FCLT_CODEX_PLUGIN_BINARY_FILES,
+      },
+    ],
+  ] as const) {
+    const paths = await Array.fromAsync(
+      new Bun.Glob("**/*.{md,cjs,js,json,toml,png}").scan({
+        cwd: root,
+        dot: true,
+        onlyFiles: true,
+      })
+    );
+    expect(paths.map((p) => p.replaceAll("\\", "/")).sort()).toEqual(
+      Object.keys(files).sort()
+    );
   }
 });
