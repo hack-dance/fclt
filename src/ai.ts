@@ -4963,6 +4963,15 @@ async function writebackCommand(
       ) {
         throw new Error(`Unsupported writeback sensitivity: ${sensitivity}`);
       }
+      const confidence = parseStringFlag(commandArgs, "--confidence");
+      if (
+        confidence !== undefined &&
+        confidence !== "low" &&
+        confidence !== "medium" &&
+        confidence !== "high"
+      ) {
+        throw new Error(`Unsupported writeback confidence: ${confidence}`);
+      }
       const record = await addWriteback({
         rootDir,
         kind,
@@ -4979,10 +4988,7 @@ async function writebackCommand(
         asset: parseStringFlag(commandArgs, "--asset"),
         allowEmptyEvidence: commandArgs.includes("--allow-empty-evidence"),
         allowEphemeral: parseEphemeralOverride(argv),
-        confidence:
-          (parseStringFlag(commandArgs, "--confidence") as
-            | ConfidenceLevel
-            | undefined) ?? undefined,
+        confidence,
         suggestedDestination: parseStringFlag(
           commandArgs,
           "--suggested-destination"

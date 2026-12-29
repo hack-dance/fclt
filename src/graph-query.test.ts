@@ -73,3 +73,7 @@ describe("graph relations", () => {
     expect(dependents[0]?.node.id).toBe("doc:project:project:AGENTS.global.md");
   });
 });
+
+it("does not resolve inherited object properties as nodes", () => {
+  expect(resolveGraphNode(graph, "constructor")).toBeNull();
+});

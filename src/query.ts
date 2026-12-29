@@ -3,6 +3,7 @@ import { canonicalAssetsNewerThanIndex, ensureAiIndexPath } from "./ai-state";
 import type { AssetScope, AssetSourceKind } from "./graph";
 import type {
   AgentEntry,
+  AutomationEntry,
   FacultIndex,
   InstructionEntry,
   McpEntry,
@@ -240,8 +241,16 @@ export function filterAgents(
 }
 
 /**
- * Filter snippet entries using query filters.
+ * Filter automation entries using query filters.
  */
+export function filterAutomations(
+  entries: Record<string, AutomationEntry>,
+  filters?: QueryFilters
+): AutomationEntry[] {
+  return filterEntries(entries, filters);
+}
+
+/** Filter snippet entries using query filters. */
 export function filterSnippets(
   entries: Record<string, SnippetEntry>,
   filters?: QueryFilters
