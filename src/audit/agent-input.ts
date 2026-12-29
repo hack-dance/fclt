@@ -1,3 +1,5 @@
+import { basename } from "node:path";
+import { parseEnv } from "node:util";
 import { parse as parseYaml } from "yaml";
 import { extractServersObject } from "../mcp-config";
 import { parseJsonLenient } from "../util/json";
@@ -40,12 +42,27 @@ function maskFields(input: string): string {
 
 // Scan names separately so a long non-secret word is only scanned once.
 const NAME_RE =
-  /(?<![\w.-])([\w.-]+)(["']?[ \t]*(?:\+?=|:(?=[ \t])|:-)[ \t]*|[ \t]+)/g;
+  /(?<![\w.-])(--?[\w.:-]+|[\w.-]+)(["']?[ \t]*(?:\+?=|:(?=[ \t])|:[-=])[ \t]*|[ \t]+)/g;
 const WORD_RE =
-  /(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|[^\s;&|"'\\])+|["'][^\r\n]*/y;
+  /(?:(?:Basic|Bearer)[ \t]+)?(?:(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|[^\s;&|"'\\])+|["'][^\r\n]*)/iy;
 const HEADER_RE = /(?:(?:Basic|Bearer)[ \t]+)?[^\s"';|&}]+/iy;
 const AUTH_SCHEME_RE = /^(?:Basic|Bearer)$/i;
 const URL_USERINFO_RE = /(:\/\/)[^\s/?#@]+@/g;
+
+// Lowercase "basic" is common in prose. Treat it as a scheme in value position.
+function isAuthScheme(name: string, text: string, index: number): boolean {
+  if (!AUTH_SCHEME_RE.test(name)) {
+    return false;
+  }
+  if (name === "Basic" || name === "Bearer") {
+    return true;
+  }
+  let previous = index - 1;
+  while (text[previous] === " " || text[previous] === "\t") {
+    previous--;
+  }
+  return previous < 0 || ":=\"'\n".includes(text[previous]!);
+}
 
 export function sanitizeAuditText(input: string): string {
   const text = maskFields(redactInlineSecretTokens(input)).replace(
@@ -60,7 +77,7 @@ export function sanitizeAuditText(input: string): string {
     }
     const name = match[1]!;
     const separator = match[2]!.trim();
-    const scheme = AUTH_SCHEME_RE.test(name);
+    const scheme = isAuthScheme(name, text, match.index);
     const assignment = separator || FLAG_RE.test(name);
     if (!(scheme || (assignment && SECRET_KEY_RE.test(name)))) {
       continue;
@@ -117,15 +134,25 @@ function sanitizeJsonSecrets(value: unknown): unknown {
 
 const JSON_FILE_RE = /\.jsonc?$/i;
 const YAML_FILE_RE = /\.ya?ml$/i;
+const DOTENV_FILE_RE = /^(?:\.env|\.?dotenv)(?:\.|$)|\.env$/i;
 
 export function sanitizeAuditFile(path: string, text: string): string {
+  if (DOTENV_FILE_RE.test(basename(path))) {
+    // Spaces and shell delimiters can be part of a dotenv value.
+    try {
+      const envKeys = Object.keys(parseEnv(text)).sort();
+      return redactInlineSecretTokens(JSON.stringify({ envKeys }));
+    } catch {
+      return "[content omitted: could not process dotenv]";
+    }
+  }
   const yaml = YAML_FILE_RE.test(path);
   if (!(yaml || JSON_FILE_RE.test(path))) {
     return sanitizeAuditText(text);
   }
   try {
     const parsed: unknown = yaml
-      ? parseYaml(text, { logLevel: "silent", maxAliasCount: 0 })
+      ? parseYaml(text, { logLevel: "error", maxAliasCount: 0 })
       : parseJsonLenient(text);
     return JSON.stringify(sanitizeJsonSecrets(parsed), null, 2);
   } catch {

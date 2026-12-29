@@ -202,3 +202,46 @@ test("agent prompt explains omitted malformed MCP JSON", async () => {
   expect(prompt).toContain("omitted");
   expect(prompt).not.toContain("fixture-invalid");
 }, 15_000);
+
+test("agent prompts treat dotenv values separately from shell commands", async () => {
+  const [prompt] = await capturePrompts({
+    ".ai/skills/demo/SKILL.md": "Run the helper",
+    ".ai/skills/demo/references/.env":
+      "PASSWORD=correct horse battery staple\nOTHER_TOKEN=first fixture-tail;fixture-end",
+    ".ai/skills/demo/references/.env.local":
+      '  export SERVICE_TOKEN = "first\nfixture-line"',
+    ".ai/skills/demo/assets/example.env": "API_KEY=one&fixture-last",
+    ".ai/skills/demo/scripts/run.sh": "PASSWORD=fixture-shell run-helper",
+  });
+  expect(prompt).toContain("references/.env");
+  expect(prompt).toContain("SERVICE_TOKEN");
+  expect(prompt).toContain("API_KEY");
+  expect(prompt).toContain("run-helper");
+  expect(prompt).not.toContain("horse battery staple");
+  expect(prompt).not.toContain("fixture-");
+}, 15_000);
+
+test("agent prompts omit invalid YAML without using a partial parse", async () => {
+  const [prompt] = await capturePrompts({
+    ".ai/skills/demo/SKILL.md": "Inspect the settings",
+    ".ai/skills/demo/references/config.yaml":
+      'a: "unclosed\napi_keys:\n  - fixture-partial\n',
+  });
+  expect(prompt).not.toContain("fixture-partial");
+  expect(prompt).toContain("could not process YAML");
+}, 15_000);
+
+test("agent prompts keep commands after authentication schemes", async () => {
+  const [prompt] = await capturePrompts({
+    ".ai/skills/demo/SKILL.md": "Run basic setup",
+    ".ai/skills/demo/scripts/run.sh": `export AUTHORIZATION=Bearer fixture-auth
+AUTHORIZATION=Basic fixture-basic run-helper
+cmd --authorization Bearer fixture-flag --port 80
+cmd --http:token fixture-colon
+echo "\${API_KEY:=fixture-default}"`,
+  });
+  expect(prompt).not.toContain("fixture-");
+  expect(prompt).toContain("run-helper");
+  expect(prompt).toContain("--port 80");
+  expect(prompt).toContain("basic setup");
+}, 15_000);
