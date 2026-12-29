@@ -215,6 +215,20 @@ async function snapshotFiles(root: string): Promise<[string, string][]> {
 }
 
 describe("zero-config setup", () => {
+  it("rejects mistyped plugin dry runs before installing anything", async () => {
+    const home = await tempHome("setup-plugin-options-");
+    const result = await runCli({
+      home,
+      cwd: home,
+      argv: ["setup", "codex-plugin", "--dryrun", "--no-codex-install"],
+    });
+    expect({ code: result.code, files: await readdir(home) }).toEqual({
+      code: 2,
+      files: [],
+    });
+    expect(result.stderr).toContain("--dryrun");
+  });
+
   it("rejects a mistyped dry run before creating setup files", async () => {
     const home = await tempHome("fclt-setup-typo-");
     const result = await runCli({
