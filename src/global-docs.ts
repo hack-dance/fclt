@@ -9,6 +9,7 @@ import {
 import { pathIsInsideOrEqual, projectRootFromAiRoot } from "./paths";
 import { projectSyncAllowsToolSurface } from "./project-sync";
 import { renderSnippetText } from "./snippets";
+import { isPlainObject, stringifyTomlObject } from "./util/toml";
 
 export interface GlobalDocPlan {
   write: string[];
@@ -43,12 +44,6 @@ interface SourceTarget {
 interface GlobalDocTargetPaths {
   primary: string;
   override?: string;
-}
-
-const TOML_BARE_KEY_PATTERN = /^[A-Za-z0-9_-]+$/;
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
 async function fileExists(pathValue: string): Promise<boolean> {
@@ -92,72 +87,6 @@ function mergeTomlObjects(
     merged[key] = value;
   }
   return merged;
-}
-
-function shouldQuoteTomlKey(key: string): boolean {
-  return !TOML_BARE_KEY_PATTERN.test(key);
-}
-
-function escapeTomlString(value: string): string {
-  return value
-    .replace(/\\/g, "\\\\")
-    .replace(/"/g, '\\"')
-    .replace(/\n/g, "\\n");
-}
-
-function formatTomlKey(key: string): string {
-  return shouldQuoteTomlKey(key) ? `"${escapeTomlString(key)}"` : key;
-}
-
-function formatTomlValue(value: unknown): string {
-  if (typeof value === "string") {
-    return `"${escapeTomlString(value)}"`;
-  }
-  if (typeof value === "number" || typeof value === "bigint") {
-    return String(value);
-  }
-  if (typeof value === "boolean") {
-    return value ? "true" : "false";
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((entry) => formatTomlValue(entry)).join(", ")}]`;
-  }
-  throw new Error(`Unsupported TOML value: ${typeof value}`);
-}
-
-function stringifyTomlObject(obj: Record<string, unknown>): string {
-  const lines: string[] = [];
-
-  function emitTable(table: Record<string, unknown>, pathParts: string[] = []) {
-    const scalars: [string, unknown][] = [];
-    const subtables: [string, Record<string, unknown>][] = [];
-
-    for (const [key, value] of Object.entries(table)) {
-      if (isPlainObject(value)) {
-        subtables.push([key, value]);
-      } else {
-        scalars.push([key, value]);
-      }
-    }
-
-    if (pathParts.length > 0) {
-      if (lines.length > 0) {
-        lines.push("");
-      }
-      lines.push(`[${pathParts.map((part) => formatTomlKey(part)).join(".")}]`);
-    }
-
-    for (const [key, value] of scalars) {
-      lines.push(`${formatTomlKey(key)} = ${formatTomlValue(value)}`);
-    }
-
-    for (const [key, subtable] of subtables) {
-      emitTable(subtable, [...pathParts, key]);
-    }
-  }
-
-  emitTable(obj);
-  return lines.join("\n");
 }
 
 async function listGlobalDocSources(args: {
@@ -276,7 +205,10 @@ export async function planToolGlobalDocsSync(args: {
       targetPath: doc.targetPath,
       tool: args.tool,
     });
-    contents.set(doc.targetPath, rendered);
+    contents.set(
+      doc.targetPath,
+      rendered.endsWith("\n") ? rendered : `${rendered}\n`
+    );
     sources.set(doc.targetPath, doc.sourcePath);
   }
 
@@ -385,7 +317,10 @@ export async function planToolRulesSync(args: {
       targetTool: args.tool,
       targetPath,
     });
-    contents.set(targetPath, rendered);
+    contents.set(
+      targetPath,
+      rendered.endsWith("\n") ? rendered : `${rendered}\n`
+    );
     sources.set(targetPath, rule.sourcePath);
   }
 

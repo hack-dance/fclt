@@ -1509,6 +1509,10 @@ test("doctor --repair materializes explicit project sync config for managed proj
     );
 
     await manageTool("codex", { homeDir: dir, rootDir: aiRoot });
+    await Bun.write(
+      join(aiRoot, "config.local.toml"),
+      '[vars."my.key"]\n"a b" = 1\n'
+    );
 
     const env = { ...process.env, HOME: dir };
     const proc = Bun.spawn(
@@ -1527,8 +1531,11 @@ test("doctor --repair materializes explicit project sync config for managed proj
       new Response(proc.stderr).text(),
     ]);
 
-    expect(code).toBe(0);
-    expect(err).toBe("");
+    expect({
+      code,
+      err,
+      local: await readFile(join(aiRoot, "config.local.toml"), "utf8"),
+    }).toMatchObject({ code: 0, err: "" });
     expect(out).toContain("Materialized explicit project sync policy");
 
     const config = Bun.TOML.parse(
@@ -1547,6 +1554,7 @@ test("doctor --repair materializes explicit project sync config for managed proj
       };
     };
 
+    expect(config).toMatchObject({ vars: { "my.key": { "a b": 1 } } });
     expect(config.project_sync?.codex?.skills).toEqual(["project-skill"]);
     expect(config.project_sync?.codex?.agents).toEqual(["reviewer"]);
     expect(config.project_sync?.codex?.automations).toEqual(["project-check"]);
@@ -2442,3 +2450,54 @@ test("doctor does not flag project ai roots with rules as generated-only", async
     await rm(dir, { recursive: true, force: true });
   }
 }, 10_000);
+
+test("doctor recommends project initialization for an absent project root", async () => {
+  const home = await mkdtemp(join(tmpdir(), "doctor-missing-"));
+  const root = join(home, "repo", ".ai");
+  await mkdir(dirname(root));
+  const result = Bun.spawnSync(
+    [
+      process.execPath,
+      join(import.meta.dir, "index.ts"),
+      "doctor",
+      "--json",
+      "--root",
+      root,
+    ],
+    { cwd: home, env: { ...process.env, HOME: home } }
+  );
+  const report = JSON.parse(result.stdout.toString());
+  expect(report.projectRoot).toBe(dirname(root));
+  expect({
+    generated: report.checks.generatedOnlyProjectRoot,
+    actions: report.actions
+      .filter((a: { id: string }) =>
+        ["init-global-operating-model", "init-project-ai"].includes(a.id)
+      )
+      .map((a: { id: string }) => a.id),
+  }).toEqual({ generated: false, actions: ["init-project-ai"] });
+});
+
+test("doctor reports a graph-only rebuild", async () => {
+  const home = await mkdtemp(join(tmpdir(), "doctor-rebuild-"));
+  const root = join(home, ".ai");
+  await Bun.write(join(root, "skills", "alpha", "SKILL.md"), "# Alpha\n");
+  const run = (...args: string[]) =>
+    Bun.spawnSync(
+      [
+        process.execPath,
+        join(import.meta.dir, "index.ts"),
+        ...args,
+        "--root",
+        root,
+      ],
+      { cwd: home, env: { ...process.env, HOME: home } }
+    );
+  expect(run("index").exitCode).toBe(0);
+  const graph = join(dirname(facultAiIndexPath(home, root)), "graph.json");
+  await rm(graph);
+  const result = run("doctor", "--repair");
+  expect(result.exitCode).toBe(0);
+  expect(await Bun.file(graph).exists()).toBe(true);
+  expect(result.stdout.toString()).toContain("Repaired generated AI graph");
+});

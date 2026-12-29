@@ -152,7 +152,7 @@ export async function builtinSyncDefaultsEnabled(
     readTomlObject(join(rootDir, "config.local.toml")),
   ]);
 
-  for (const candidate of [tracked, local]) {
+  for (const candidate of [local, tracked]) {
     const direct = readBooleanConfig(candidate, "sync_defaults");
     if (direct != null) {
       return direct;
