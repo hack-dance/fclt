@@ -553,13 +553,11 @@ export async function runAuditSafe(args: {
   const selections = reportResults.flatMap((result) =>
     result.findings
       .filter((finding) =>
-        parsed.all
-          ? true
-          : matchesFinding({
-              result,
-              finding,
-              filters: parsed,
-            })
+        matchesFinding({
+          result,
+          finding,
+          filters: parsed,
+        })
       )
       .map((finding) => ({ result, finding }))
   );

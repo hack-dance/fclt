@@ -32,21 +32,54 @@ Legacy (still supported; prefer --non-interactive):
 `);
 }
 
+const VALUE_FLAGS = new Set([
+  "--from",
+  "--severity",
+  "--rules",
+  "--report-root",
+  "--with",
+  "--max-items",
+  "--report",
+  "--source",
+  "--item",
+  "--rule",
+  "--path",
+  "--location",
+  "--message",
+  "--note",
+]);
+
+function auditCommandIndex(argv: string[]): number {
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg && VALUE_FLAGS.has(arg)) {
+      i += 1;
+    } else if (arg && !arg.startsWith("-")) {
+      return i;
+    }
+  }
+  return -1;
+}
+
 export async function auditCommand(argv: string[]) {
-  const firstPositional = argv.find((a) => a && !a.startsWith("-")) ?? null;
+  const nonInteractive = argv.includes("--non-interactive");
+  const rest = argv.filter((arg) => arg !== "--non-interactive");
+  const index = auditCommandIndex(rest);
+  const firstPositional = rest[index];
+  const withoutCommand = rest.filter((_, position) => position !== index);
 
   if (
     (argv.includes("--help") || argv.includes("-h")) &&
     firstPositional === "fix"
   ) {
-    await auditFixCommand(argv.slice(1));
+    await auditFixCommand(withoutCommand);
     return;
   }
   if (
     (argv.includes("--help") || argv.includes("-h")) &&
     firstPositional === "safe"
   ) {
-    await auditSafeCommand(argv.slice(1));
+    await auditSafeCommand(withoutCommand);
     return;
   }
   if (argv[0] === "help" && (argv[1] === "fix" || argv[1] === "safe")) {
@@ -62,10 +95,6 @@ export async function auditCommand(argv: string[]) {
     return;
   }
 
-  const nonInteractive = argv.includes("--non-interactive");
-
-  const rest = argv.filter((a) => a !== "--non-interactive");
-
   if (nonInteractive) {
     // Optional: allow `fclt audit --non-interactive static ...` / `... agent ...`
     const sub = firstPositional;
@@ -76,7 +105,7 @@ export async function auditCommand(argv: string[]) {
       sub === "wizard" ||
       sub === "fix" ||
       sub === "safe"
-        ? rest.slice(1)
+        ? withoutCommand
         : rest;
 
     if (sub === "fix") {
@@ -105,27 +134,27 @@ export async function auditCommand(argv: string[]) {
     console.error(
       'Deprecated: use "fclt audit --non-interactive ..." instead of "fclt audit static ...".'
     );
-    await staticAuditCommand(argv.slice(1));
+    await staticAuditCommand(withoutCommand);
     return;
   }
   if (firstPositional === "agent") {
     console.error(
       'Deprecated: use "fclt audit --non-interactive --with claude|codex ..." instead of "fclt audit agent ...".'
     );
-    await agentAuditCommand(argv.slice(1));
+    await agentAuditCommand(withoutCommand);
     return;
   }
   if (firstPositional === "tui" || firstPositional === "wizard") {
     console.error('Tip: "fclt audit" is now interactive by default.');
-    await auditTuiCommand(argv.slice(1));
+    await auditTuiCommand(withoutCommand);
     return;
   }
   if (firstPositional === "safe") {
-    await auditSafeCommand(argv.slice(1));
+    await auditSafeCommand(withoutCommand);
     return;
   }
   if (firstPositional === "fix") {
-    await auditFixCommand(argv.slice(1));
+    await auditFixCommand(withoutCommand);
     return;
   }
 
