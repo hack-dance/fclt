@@ -1,5 +1,12 @@
 import { describe, expect, it } from "bun:test";
-import { lstat, mkdir, mkdtemp, readFile, readlink } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readlink,
+  utimes,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { applyEnableDisable } from "./enable-disable";
@@ -17,7 +24,7 @@ async function writeJson(p: string, data: unknown) {
 }
 
 describe("enable/disable", () => {
-  for (const format of ["missing", "commented"]) {
+  for (const format of ["missing", "commented", "newer commented"]) {
     it(`keeps the index consistent with a ${format} canonical MCP file`, async () => {
       const home = await createTempDir();
       const rootDir = join(home, ".ai");
@@ -41,11 +48,14 @@ describe("enable/disable", () => {
         },
       });
       const before = await readFile(indexPath, "utf8");
-      if (format === "commented") {
+      if (format !== "missing") {
         await Bun.write(
           path,
           `// tools\n${JSON.stringify({ servers: { beta } })}`
         );
+        // Exercise both the cached index and the automatic rebuild.
+        const timestamp = format === "commented" ? Date.now() / 1000 + 60 : 1;
+        await utimes(indexPath, timestamp, timestamp);
       }
       const apply = applyEnableDisable({
         names: ["mcp:beta"],
