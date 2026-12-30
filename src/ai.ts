@@ -88,6 +88,7 @@ import {
   writebackWarnings,
 } from "./writeback-arrays";
 import {
+  assertWritebackSkill,
   ProjectFallbackRefusal,
   resolveWritebackContext,
 } from "./writeback-context";
@@ -4943,6 +4944,8 @@ async function writebackCommand(
       if (!(kind && summary)) {
         throw new Error("writeback add requires --kind and --summary");
       }
+      const asset = parseStringFlag(commandArgs, "--asset");
+      await assertWritebackSkill(resolvedContext, asset);
       const category = parseStringFlag(commandArgs, "--category") as
         | WritebackCategory
         | undefined;
@@ -4976,7 +4979,7 @@ async function writebackCommand(
         ),
         desiredOutcome: parseStringFlag(commandArgs, "--desired-outcome"),
         sensitivity,
-        asset: parseStringFlag(commandArgs, "--asset"),
+        asset,
         allowEmptyEvidence: commandArgs.includes("--allow-empty-evidence"),
         allowEphemeral: parseEphemeralOverride(argv),
         confidence:

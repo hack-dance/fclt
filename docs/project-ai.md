@@ -25,6 +25,24 @@ keep separate machine-local stores. Execution identities still bind render
 receipts and coordination. Review and select repositories individually; the
 discovery command never enrolls its results.
 
+## Target a project skill from a linked worktree
+
+For a skill at `.ai/skills/testing/SKILL.md` in the enrolled primary checkout,
+use the skill directory as the asset selector. You can run this command from
+any linked worktree of that repository.
+
+```bash
+fclt ai writeback add --project --asset @project/skills/testing \
+  --kind reusable_pattern --summary "Run the fixture suite before integration tests" \
+  --evidence test:fixture-suite
+```
+
+`--root <worktree>/.ai` also resolves to the primary checkout. If the skill
+exists only in the linked worktree, even if committed there, the command
+exits without creating a writeback. A short selector such as `skill:testing`
+or `testing` cannot redirect that writeback to a same-named global skill.
+Retry once the skill is available in the enrolled primary checkout.
+
 ## Preview And Apply
 
 Preview the exact plan before any write:
