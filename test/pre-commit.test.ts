@@ -221,3 +221,17 @@ test("pre-commit restores nested edits with diff.noprefix enabled", async () => 
   expect(await git("diff", "--cached", "--name-only")).toBe("staged.txt");
   expect(await git("rev-parse", "refs/stash")).toBe(stash);
 });
+
+test("pre-commit restores interior edits with diff.context set to zero", async () => {
+  const { repoDir, git, stash, hook } = await fixture(false);
+  const path = join(repoDir, "base.txt");
+  await writeFile(path, "first\nbase\nlast\n");
+  await git("commit", "-qm", "multiline file", "--", "base.txt");
+  await git("config", "diff.context", "0");
+  await writeFile(path, "first\nunstaged\nlast\n");
+  const result = await hook();
+  expect(result.code, result.stderr).toBe(0);
+  expect(await readFile(path, "utf8")).toBe("first\nunstaged\nlast\n");
+  expect(await git("diff", "--cached", "--name-only")).toBe("staged.txt");
+  expect(await git("rev-parse", "refs/stash")).toBe(stash);
+});
