@@ -88,9 +88,9 @@ import {
   writebackWarnings,
 } from "./writeback-arrays";
 import {
-  assertWritebackSkill,
   ProjectFallbackRefusal,
   resolveWritebackContext,
+  worktreeSkillConflict,
 } from "./writeback-context";
 import {
   type PublishResult,
@@ -358,6 +358,7 @@ interface ScopeContext {
 }
 
 interface AddWritebackArgs {
+  worktreeSkillConflict?: string;
   homeDir?: string;
   rootDir: string;
   kind: string;
@@ -1408,6 +1409,7 @@ function mapGraphNodeKind(kind: GraphNodeKind): string {
 }
 
 async function resolveAssetSelection(args: {
+  worktreeSkillConflict?: string;
   homeDir: string;
   rootDir: string;
   asset: string;
@@ -1455,7 +1457,11 @@ async function resolveAssetSelection(args: {
     rootDir: args.rootDir,
   });
   const node = resolveGraphNode(graph, args.asset);
-  if (!node) {
+  if (
+    !node ||
+    (args.worktreeSkillConflict &&
+      (node.sourceKind !== "project" || node.kind === "skill"))
+  ) {
     const projectRoot = projectRootFromAiRoot(args.rootDir, args.homeDir);
     if (projectRoot) {
       const filePath = args.asset.startsWith("@project/")
@@ -1478,7 +1484,8 @@ async function resolveAssetSelection(args: {
       }
     }
     throw new Error(
-      `Asset not found in graph: ${args.asset}. Run "fclt graph show <selector>" to check indexed assets, or use a project-relative file path that exists.`
+      args.worktreeSkillConflict ??
+        `Asset not found in graph: ${args.asset}. Run "fclt graph show <selector>" to check indexed assets, or use a project-relative file path that exists.`
     );
   }
   const assetRef = node.canonicalRef ?? node.id;
@@ -1591,6 +1598,7 @@ export async function addWriteback(
   );
   const asset = args.asset
     ? await resolveAssetSelection({
+        worktreeSkillConflict: args.worktreeSkillConflict,
         homeDir,
         rootDir: args.rootDir,
         asset: args.asset,
@@ -4945,7 +4953,6 @@ async function writebackCommand(
         throw new Error("writeback add requires --kind and --summary");
       }
       const asset = parseStringFlag(commandArgs, "--asset");
-      await assertWritebackSkill(resolvedContext, asset);
       const category = parseStringFlag(commandArgs, "--category") as
         | WritebackCategory
         | undefined;
@@ -4980,6 +4987,7 @@ async function writebackCommand(
         desiredOutcome: parseStringFlag(commandArgs, "--desired-outcome"),
         sensitivity,
         asset,
+        worktreeSkillConflict: worktreeSkillConflict(resolvedContext, asset),
         allowEmptyEvidence: commandArgs.includes("--allow-empty-evidence"),
         allowEphemeral: parseEphemeralOverride(argv),
         confidence:

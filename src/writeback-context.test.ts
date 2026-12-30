@@ -1292,6 +1292,8 @@ it.each([
     ["linked-only", ...root],
     [projectRef, ...root],
     [skill, ...root],
+    [`./${skill}`, ...root],
+    [`${projectRef}/`, ...root],
     [`${projectRef}/SKILL.md`, ...root],
     ["skill:linked-only", "--root", args.rootDir],
   ];
@@ -1316,6 +1318,22 @@ it.each([
     ).toBe(false);
   }
   if (enroll) {
+    await Bun.write(
+      join(args.rootDir, "agents", "linked-only", "agent.toml"),
+      'description = "Project agent"\n'
+    );
+    const agent = JSON.parse(
+      await cli({
+        ...args,
+        cwd: args.linked,
+        argv: [...addArgs, "--project", "--asset", "linked-only"],
+      })
+    );
+    expect(agent).toMatchObject({
+      scope: "project",
+      assetRef: "@project/agents/linked-only/agent.toml",
+      assetType: "agent",
+    });
     await Bun.write(join(args.primary, skill), contents);
     const record = JSON.parse(
       await cli({
@@ -1332,3 +1350,32 @@ it.each([
     });
   }
 }, 15_000);
+
+it("keeps unrelated skill entries and broken checkouts out of project file selection", async () => {
+  const args = await fixture();
+  const entries = join(args.linked, ".ai", "skills");
+  await Bun.write(join(entries, "AGENTS.md"), "Skill directory notes\n");
+  await Bun.write(join(args.primary, "README.md"), "Project documentation\n");
+  await symlink(args.homeDir, join(entries, "README.md"), "dir");
+  const broken = join(args.homeDir, "broken");
+  await Bun.write(join(broken, ".git"), "gitdir: missing\n");
+  await Bun.write(join(broken, ".ai", "config.toml"), "");
+  for (const [cwd, asset] of [
+    [args.linked, "AGENTS.md"],
+    [args.linked, "README.md"],
+    [broken, "AGENTS.md"],
+  ] as const) {
+    const record = JSON.parse(
+      await cli({
+        ...args,
+        cwd,
+        argv: [...addArgs, "--root", args.rootDir, "--asset", asset],
+      })
+    );
+    expect(record).toMatchObject({
+      scope: "project",
+      projectRoot: args.primary,
+      assetRef: `@project/${asset}`,
+    });
+  }
+});
