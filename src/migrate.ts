@@ -2,9 +2,11 @@ import {
   copyFile,
   lstat,
   mkdir,
+  mkdtemp,
   readdir,
   readlink,
   rename,
+  rm,
   stat,
   symlink,
   utimes,
@@ -255,8 +257,23 @@ export async function migrateCommand(argv: string[]) {
   } else if (dryRun) {
     console.log(`[dry-run] Would copy ${legacy} -> ${dest}`);
   } else {
-    await mkdir(dest, { recursive: true });
-    await copyTree(legacy, dest, { dryRun: false });
+    await mkdir(dirname(dest), { recursive: true });
+    const staging = await mkdtemp(join(dirname(dest), ".ai-migrate-"));
+    try {
+      await copyTree(legacy, staging, { dryRun: false });
+      await rename(staging, dest);
+    } catch (error) {
+      try {
+        await rm(staging, { recursive: true, force: true });
+      } catch (cleanupError) {
+        throw new AggregateError(
+          [error, cleanupError],
+          "Migration and staging cleanup failed",
+          { cause: error }
+        );
+      }
+      throw error;
+    }
     console.log(`Copied ${legacy} -> ${dest}`);
   }
 

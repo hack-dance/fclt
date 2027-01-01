@@ -1,5 +1,5 @@
-import { describe, expect, it } from "bun:test";
-import { mkdir, mkdtemp } from "node:fs/promises";
+import { describe, expect, it, spyOn } from "bun:test";
+import { mkdir, mkdtemp, open, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildProjectRenderPlan } from "./project-render";
@@ -263,4 +263,23 @@ describe("project render compiler and pack lock", () => {
       })
     ).toThrow("supports whitespace-separated");
   });
+});
+
+it("removes the temporary render lock when its write fails", async () => {
+  const fixture = await createFixture();
+  const file = await open(fixture.artifactPath, "r");
+  const proto: typeof file = Object.getPrototypeOf(file);
+  await file.close();
+  const before = await readdir(fixture.canonicalRoot);
+  const write = spyOn(proto, "writeFile").mockRejectedValueOnce(
+    new Error("injected write failure")
+  );
+  try {
+    await expect(writeLock({ fixture, packVersion: "1.0.0" })).rejects.toThrow(
+      "injected write failure"
+    );
+  } finally {
+    write.mockRestore();
+  }
+  expect(await readdir(fixture.canonicalRoot)).toEqual(before);
 });

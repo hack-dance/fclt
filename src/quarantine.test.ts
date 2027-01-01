@@ -1,12 +1,25 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readlink, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { quarantineItems } from "./quarantine";
 
-async function exists(p: string): Promise<boolean> {
-  return await Bun.file(p).exists();
-}
+test("the quarantine manifest includes only completed moves", async () => {
+  const home = await mkdtemp(join(tmpdir(), "quarantine-"));
+  const link = join(home, "dangling");
+  await symlink("absent", link);
+  const { quarantineDir, manifest } = await quarantineItems({
+    homeDir: home,
+    mode: "move",
+    items: [{ path: join(home, "missing") }, { path: link }],
+  });
+  expect(manifest.entries.map((entry) => entry.originalPath)).toEqual([link]);
+  expect(await readlink(manifest.entries[0]!.quarantinedPath)).toBe("absent");
+  expect(
+    (await Bun.file(join(quarantineDir, "manifest.json")).json()).entries
+  ).toEqual(JSON.parse(JSON.stringify(manifest.entries)));
+});
 
 test("quarantineItems copy copies a file into quarantine and preserves original", async () => {
   const dir = await mkdtemp(join(tmpdir(), "facult-quarantine-"));
@@ -24,9 +37,9 @@ test("quarantineItems copy copies a file into quarantine and preserves original"
 
   expect(quarantineDir).toContain(join(home, ".ai", ".facult", "quarantine"));
   expect(manifest.entries.length).toBe(1);
-  expect(await exists(src)).toBe(true);
-  expect(await exists(manifest.entries[0]!.quarantinedPath)).toBe(true);
-  expect(await exists(join(quarantineDir, "manifest.json"))).toBe(true);
+  expect(existsSync(src)).toBe(true);
+  expect(existsSync(manifest.entries[0]!.quarantinedPath)).toBe(true);
+  expect(existsSync(join(quarantineDir, "manifest.json"))).toBe(true);
 });
 
 test("quarantineItems move moves a directory into quarantine and removes original", async () => {
@@ -43,8 +56,8 @@ test("quarantineItems move moves a directory into quarantine and removes origina
     items: [{ path: skillDir }],
   });
 
-  expect(await exists(skillDir)).toBe(false);
+  expect(existsSync(skillDir)).toBe(false);
   expect(
-    await exists(join(manifest.entries[0]!.quarantinedPath, "SKILL.md"))
+    existsSync(join(manifest.entries[0]!.quarantinedPath, "SKILL.md"))
   ).toBe(true);
 });

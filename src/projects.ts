@@ -5284,6 +5284,7 @@ export async function applyProjectEnrollment(args: {
         beforeRestore: args.beforeLegacyStateRestore,
         runtimeLocks: legacyRuntimeLocks,
       });
+      let createdRoot: Stats | undefined;
       try {
         for (const [index, write] of args.plan.canonicalWrites.entries()) {
           await assertSafeCanonicalTargets(
@@ -5295,7 +5296,10 @@ export async function applyProjectEnrollment(args: {
           if (!artifact) {
             throw new Error(`Enrollment artifact is missing: ${write.path}`);
           }
-          await mkdir(dirname(write.path), { recursive: true });
+          const created = await mkdir(dirname(write.path), { recursive: true });
+          if (created === args.plan.aiRoot) {
+            createdRoot = await lstat(created);
+          }
           await replaceVerifiedFileAt({
             beforeExchange: async () =>
               await args.beforeCanonicalWrite?.({ index, path: write.path }),
@@ -5440,6 +5444,22 @@ export async function applyProjectEnrollment(args: {
         const cleanupErrors: unknown[] = [];
         try {
           await restoreOwnedArtifacts(artifacts, args.beforeCleanupRestore);
+          if (createdRoot) {
+            const current = await lstatIfExists(args.plan.aiRoot);
+            if (
+              current?.isDirectory() &&
+              current.dev === createdRoot.dev &&
+              current.ino === createdRoot.ino
+            ) {
+              await rmdir(args.plan.aiRoot).catch(
+                (cause: NodeJS.ErrnoException) => {
+                  if (cause.code !== "ENOTEMPTY" && cause.code !== "ENOENT") {
+                    throw cause;
+                  }
+                }
+              );
+            }
+          }
         } catch (cleanupError) {
           cleanupErrors.push(cleanupError);
         }
@@ -6391,13 +6411,18 @@ function flagValue(argv: string[], flag: string): string | undefined {
   return values[0];
 }
 
+const DECIMAL_INTEGER = /^\d+$/;
+
 function positiveIntegerFlag(argv: string[], flag: string): number | undefined {
   const value = flagValue(argv, flag);
   if (value === undefined) {
     return undefined;
   }
-  const parsed = Number.parseInt(value, 10);
-  if (!Number.isSafeInteger(parsed) || parsed < 1) {
+  const parsed = Number(value);
+  if (
+    !(DECIMAL_INTEGER.test(value) && Number.isSafeInteger(parsed)) ||
+    parsed < 1
+  ) {
     throw new Error(`${flag} must be a positive integer`);
   }
   return parsed;

@@ -572,12 +572,12 @@ export async function createProjectRenderLock(args: {
     0o600
   );
   try {
-    await descriptor.writeFile(`${stableJson(lock)}\n`, "utf8");
-    await descriptor.sync();
-  } finally {
-    await descriptor.close();
-  }
-  try {
+    try {
+      await descriptor.writeFile(`${stableJson(lock)}\n`, "utf8");
+      await descriptor.sync();
+    } finally {
+      await descriptor.close();
+    }
     await chmod(temporary, 0o644);
     await rename(temporary, destination);
   } catch (error) {

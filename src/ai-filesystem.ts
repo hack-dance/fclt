@@ -628,14 +628,11 @@ export async function createAiLock(
         (constants.O_NOFOLLOW ?? 0),
       0o600
     );
-    validateFile(binding, fd);
-    writeSync(fd, contents, null, "utf8");
-    validateFile(binding, fd);
   } catch (error) {
     binding.close();
     throw error;
   }
-  return () => {
+  const release = () => {
     try {
       validateFile(binding, fd);
       binding.parent.unlink(basename(binding.physical));
@@ -644,6 +641,21 @@ export async function createAiLock(
       binding.close();
     }
   };
+  try {
+    validateFile(binding, fd);
+    if (writeSync(fd, contents, null, "utf8") !== Buffer.byteLength(contents)) {
+      throw new Error("Incomplete AI lock write");
+    }
+    validateFile(binding, fd);
+    return release;
+  } catch (error) {
+    try {
+      release();
+    } catch {
+      // A changed binding cannot be unlinked. Preserve the write error.
+    }
+    throw error;
+  }
 }
 
 export function assertAiRecordId(
