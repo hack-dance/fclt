@@ -1273,8 +1273,8 @@ async function buildFromRootResult(args: {
         ? await args.readText(gitFile)
         : await Bun.file(gitFile).text();
     } catch (error) {
-      if (error instanceof ScanTrackingError) {
-        throw error;
+      if (args.readText) {
+        throw new ScanTrackingError(error);
       }
       return;
     }
@@ -1310,7 +1310,10 @@ async function buildFromRootResult(args: {
         commonTxt = args.readText
           ? await args.readText(commonDirFile)
           : await Bun.file(commonDirFile).text();
-      } catch {
+      } catch (error) {
+        if (args.readText) {
+          throw new ScanTrackingError(error);
+        }
         return;
       }
       const commonRel = (
@@ -1722,6 +1725,7 @@ async function buildSourceResult(
     home
   );
   const skills = await discoverSkillsFromDirs(spec.skillDirs ?? [], home);
+  const warnings: string[] = [];
   const assets = await discoverAssetsFromSpecs(spec.assets, home, readText);
 
   const configs: McpConfig[] = [];
@@ -1842,6 +1846,9 @@ async function buildSourceResult(
               // Prevent pathological caches from exploding scan size.
               n += 1;
               if (n > 500) {
+                warnings.push(
+                  `Truncated plugin discovery after 500 hook files in ${hooksDir}`
+                );
                 break;
               }
               const abs = join(installPath, rel);
@@ -1870,6 +1877,7 @@ async function buildSourceResult(
   return {
     id: spec.id,
     name: spec.name,
+    ...(warnings.length ? { truncated: true, warnings } : {}),
     found,
     roots: uniqueSorted(roots),
     evidence: uniqueSorted(evidence),

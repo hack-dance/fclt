@@ -37,6 +37,110 @@ async function runCommand(
   return { exitCode, stdout, stderr };
 }
 
+for (const [rule, text] of [
+  ["sensitive-paths", "Inspect /etc/shadow"],
+  ["sensitive-paths", "/etc/passwd"],
+  ["sensitive-paths", "See ~/.ssh/id_rsa"],
+  ["credential-access", "read ~/.ssh/config"],
+  ["chmod-tmp-exec", "chmod +x /tmp/payload"],
+] as const) {
+  test(`static audit matches ${rule} in ${text}`, async () => {
+    const home = await mkdtemp(join(tmpdir(), "audit-pattern-"));
+    await writeFile(join(home, ".ai", "skills", "sample", "SKILL.md"), text);
+    const report = await runStaticAudit({ homeDir: home, cwd: home });
+    expect(report.results.map((item) => item.item)).toContain("sample");
+    expect(
+      report.results.flatMap((item) =>
+        item.findings.map((finding) => finding.ruleId)
+      )
+    ).toContain(rule);
+  }, 15_000);
+}
+
+test("an invalid override keeps the matching built-in rule active", async () => {
+  const home = await mkdtemp(join(tmpdir(), "audit-override-"));
+  await writeFile(
+    join(home, ".ai", "skills", "sample", "SKILL.md"),
+    "read credentials"
+  );
+  const rulesPath = join(home, "rules.yaml");
+  await writeFile(
+    rulesPath,
+    JSON.stringify({
+      rules: [
+        {
+          id: "credential-access",
+          target: "skill",
+          severity: "high",
+          pattern: "[",
+          message: "custom",
+        },
+      ],
+    })
+  );
+  const report = await runStaticAudit({ homeDir: home, cwd: home, rulesPath });
+  expect(
+    report.results.find((entry) => entry.item === "sample")?.findings
+  ).toContainEqual(
+    expect.objectContaining({
+      ruleId: "credential-access",
+      severity: "critical",
+    })
+  );
+}, 30_000);
+
+test("static audit selects a single skill or MCP server across both kinds", async () => {
+  const home = await mkdtemp(join(tmpdir(), "audit-select-"));
+  await writeFile(
+    join(home, ".ai", "skills", "sample", "SKILL.md"),
+    "# Sample"
+  );
+  await writeFile(
+    join(home, ".ai", "mcp", "servers.json"),
+    JSON.stringify({ servers: { demo: { command: "echo" } } })
+  );
+  for (const [selector, expected] of [
+    ["mcp:demo", "demo"],
+    ["sample", "sample"],
+  ] as const) {
+    const report = await runStaticAudit({
+      homeDir: home,
+      cwd: home,
+      argv: [selector],
+    });
+    expect(new Set(report.results.map((item) => item.item))).toEqual(
+      new Set([expected])
+    );
+  }
+}, 30_000);
+
+test("audit keeps flags preceding a static subcommand", async () => {
+  const home = await mkdtemp(join(tmpdir(), "audit-options-"));
+  await writeFile(
+    join(home, ".ai", "skills", "sample", "SKILL.md"),
+    "# Sample"
+  );
+  for (const flags of [[], ["--non-interactive"], ["--severity", "low"]]) {
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        join(import.meta.dir, "..", "index.ts"),
+        "audit",
+        ...flags,
+        "--json",
+        "static",
+      ],
+      {
+        cwd: home,
+        env: { ...process.env, HOME: home },
+      }
+    );
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.toString()).toContain('"sample"');
+    expect(JSON.parse(result.stdout.toString()).mode).toBe("static");
+  }
+}, 30_000);
+
 test("static audit flags obvious credential access in a SKILL.md", async () => {
   const dir = await mkdtemp(join(tmpdir(), "facult-audit-"));
   const home = join(dir, "home");

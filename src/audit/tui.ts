@@ -16,7 +16,12 @@ import {
   text,
 } from "@clack/prompts";
 import { buildIndex } from "../index-builder";
-import { facultRootDir, facultStateDir, readFacultConfig } from "../paths";
+import {
+  facultRootDir,
+  facultStateDir,
+  pathIsInsideOrEqual,
+  readFacultConfig,
+} from "../paths";
 import { type QuarantineMode, quarantineItems } from "../quarantine";
 import { type AgentAuditReport, runAgentAudit } from "./agent";
 import { runStaticAudit } from "./static";
@@ -510,7 +515,7 @@ export async function auditTuiCommand(argv: string[]) {
               {
                 value: "defaults",
                 label: "Defaults only",
-                hint: "fastest",
+                hint: parsedArgs.from.length ? "ignore --from" : "fastest",
               },
               {
                 value: "home",
@@ -537,6 +542,7 @@ export async function auditTuiCommand(argv: string[]) {
           results.scope === "custom"
             ? text({
                 message: "Roots to scan",
+                defaultValue: parsedArgs.from.join(", "),
                 placeholder: parsedArgs.from.length
                   ? parsedArgs.from.join(", ")
                   : "~, ~/dev",
@@ -628,6 +634,9 @@ export async function auditTuiCommand(argv: string[]) {
       .split(",")
       .map((value) => value.trim())
       .filter(Boolean);
+    if (!from.length) {
+      from = parsedArgs.from;
+    }
   }
 
   let minSeverity: Severity = "high";
@@ -1144,9 +1153,8 @@ export async function auditTuiCommand(argv: string[]) {
       // If we quarantined canonical-store paths, offer to rebuild the index so list/show stay accurate.
       if (qMode === "move") {
         const root = facultRootDir();
-        const touchedCanonical = res.manifest.entries.some(
-          (e) =>
-            e.originalPath === root || e.originalPath.startsWith(`${root}/`)
+        const touchedCanonical = res.manifest.entries.some((e) =>
+          pathIsInsideOrEqual(e.originalPath, root)
         );
         if (touchedCanonical) {
           const rebuild = await confirm({

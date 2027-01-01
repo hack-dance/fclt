@@ -686,3 +686,68 @@ test("default scan discovers Windows-style Cursor settings.json MCP servers", as
   expect(cfg).toBeTruthy();
   expect(cfg?.servers).toEqual(["local"]);
 });
+
+for (const file of [".git", "commondir"]) {
+  test(`tracked scan reports a worktree read failure for ${file}`, async () => {
+    const dir = await mkdtemp(join(tmpdir(), "scan-worktree-"));
+    const repo = join(dir, "repo");
+    const gitDir = join(dir, "metadata");
+    const home = join(dir, "home");
+    await Bun.write(join(repo, ".git"), "gitdir: ../metadata\n");
+    await Bun.write(join(gitDir, "commondir"), "../common\n");
+    await Bun.write(join(dir, "common", "hooks", "pre-commit"), "echo ok\n");
+    const unreadable = file === ".git" ? join(repo, file) : join(gitDir, file);
+    let attempted = false;
+    const result = scan([], {
+      cwd: dir,
+      homeDir: home,
+      from: [repo],
+      includeConfigFrom: false,
+      includeGitHooks: true,
+      readText: async (path) => {
+        if (path === unreadable) {
+          attempted = true;
+          throw new Error("metadata unavailable");
+        }
+        return await Bun.file(path).text();
+      },
+    });
+    const failure = await result.then(
+      () => null,
+      (error: Error) => error
+    );
+    expect(attempted).toBe(true);
+    expect(failure?.message).toContain("metadata unavailable");
+  });
+}
+
+test("reports truncated Claude plugin hook discovery", async () => {
+  const home = await mkdtemp(join(tmpdir(), "scan-limit-"));
+  const plugins = join(home, ".claude", "plugins");
+  const installPath = join(plugins, "cache", "sample", "1");
+  await Bun.write(
+    join(plugins, "installed_plugins.json"),
+    JSON.stringify({ plugins: { sample: [{ installPath }] } })
+  );
+  await mkdir(join(installPath, "hooks"), { recursive: true });
+  for (let index = 0; index < 501; index += 1) {
+    await Bun.write(
+      join(installPath, "hooks", `hook-${index}.sh`),
+      "echo ok\n"
+    );
+  }
+  const result = await scan([], {
+    cwd: home,
+    homeDir: home,
+    includeConfigFrom: false,
+  });
+  const files = result.sources.flatMap((s) =>
+    s.assets.files.filter((f) => f.kind === "claude-plugin-hook")
+  );
+  expect(files).toHaveLength(500);
+  const pluginsSource = result.sources.find(
+    (source) => source.id === "claude-plugins"
+  );
+  expect(pluginsSource?.truncated).toBe(true);
+  expect(pluginsSource?.warnings?.join(" ")).toContain("500 hook");
+});

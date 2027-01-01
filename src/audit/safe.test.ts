@@ -95,6 +95,50 @@ afterEach(async () => {
 });
 
 describe("audit safe", () => {
+  it("honors severity with --all on an approved exact report", async () => {
+    tempHome = await makeTempHome();
+    process.env.HOME = tempHome;
+    const [report] = await writeExactReports({
+      homeDir: tempHome,
+      staticReport: {
+        timestamp: new Date().toISOString(),
+        mode: "static",
+        results: [
+          {
+            item: "alpha",
+            type: "skill",
+            path: join(tempHome, "alpha"),
+            passed: false,
+            findings: [
+              { severity: "low", ruleId: "minor", message: "Minor finding" },
+              {
+                severity: "critical",
+                ruleId: "major",
+                message: "Critical finding",
+              },
+            ],
+          },
+        ],
+        summary: {
+          totalItems: 1,
+          totalFindings: 2,
+          flaggedItems: 1,
+          bySeverity: { critical: 1, high: 0, medium: 0, low: 1 },
+        },
+      },
+    });
+    const result = await runAuditSafe({
+      argv: ["--all", "--severity", "low", "--report", report!, "--yes"],
+      homeDir: tempHome,
+    });
+    expect(result.matched).toBe(1);
+    expect(
+      (await loadAuditSuppressions(tempHome)).map(
+        (entry) => entry.finding.ruleId
+      )
+    ).toEqual(["minor"]);
+  });
+
   it("rejects legacy latest, missing receipts, stale reports, and changed sources", async () => {
     tempHome = await makeTempHome();
     process.env.HOME = tempHome;

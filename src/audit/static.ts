@@ -259,14 +259,14 @@ const DEFAULT_RULES: AuditRule[] = [
     severity: "critical",
     target: "skill",
     pattern:
-      "\\b(read|cat|copy|dump|steal)\\b.{0,160}\\b(\\.ssh|id_rsa|credentials|secrets?|api\\s*key|tokens?)\\b",
+      "\\b(read|cat|copy|dump|steal)\\b.{0,160}(\\.ssh|\\b(?:id_rsa|credentials|secrets?|api\\s*key|tokens?))\\b",
     message: "Possible credential/secret access instruction",
   },
   {
     id: "sensitive-paths",
     severity: "high",
     target: "skill",
-    pattern: "\\b(/etc/shadow|/etc/passwd|~/?\\.ssh/id_rsa)\\b",
+    pattern: "(/etc/shadow|/etc/passwd|~/?\\.ssh/id_rsa)\\b",
     message: "Mentions a sensitive file path",
   },
   {
@@ -329,7 +329,7 @@ const DEFAULT_RULES: AuditRule[] = [
     id: "chmod-tmp-exec",
     severity: "high",
     target: "skill",
-    pattern: "\\bchmod\\b[^\\r\\n]{0,80}\\+x\\b[^\\r\\n]{0,200}\\b\\/tmp\\/",
+    pattern: "\\bchmod\\b[^\\r\\n]{0,80}\\+x\\b[^\\r\\n]{0,200}\\/tmp\\/",
     message: "Marks a /tmp path executable (risky executable location).",
   },
   {
@@ -357,8 +357,11 @@ const DEFAULT_RULES: AuditRule[] = [
   },
 ];
 
-function mergeRules(base: AuditRule[], overrides: AuditRule[]): AuditRule[] {
-  const byId = new Map<string, AuditRule>();
+function mergeRules(
+  base: CompiledAuditRule[],
+  overrides: CompiledAuditRule[]
+): CompiledAuditRule[] {
+  const byId = new Map<string, CompiledAuditRule>();
   for (const r of base) {
     byId.set(r.id, r);
   }
@@ -789,7 +792,10 @@ export async function evaluateStaticAudit(opts?: {
     : resolve(rulesPathInput);
   const rulesText = await sourceTracker.readOptionalText(rulesPath);
   const overrides = loadRuleOverrides(rulesText);
-  const rules = compileRules(mergeRules(DEFAULT_RULES, overrides));
+  const rules = mergeRules(
+    compileRules(DEFAULT_RULES),
+    compileRules(overrides)
+  );
   const scanOptions: NonNullable<Parameters<typeof scan>[1]> = {
     homeDir: home,
     cwd: opts?.cwd,
@@ -907,8 +913,7 @@ export async function evaluateStaticAudit(opts?: {
   )) {
     if (
       requested &&
-      requested.kind === "skill" &&
-      requested.name !== skill.name
+      (requested.kind !== "skill" || requested.name !== skill.name)
     ) {
       continue;
     }
@@ -1044,6 +1049,9 @@ export async function evaluateStaticAudit(opts?: {
   for (const cfg of Array.from(uniqMcpConfigs.values()).sort((a, b) =>
     a.path.localeCompare(b.path)
   )) {
+    if (requested?.kind === "skill") {
+      continue;
+    }
     const exposure = await sourceTracker.recordGitPathExposure(cfg.path);
     const isManagedOutput = managedMcpConfigPaths.has(cfg.path);
     const isToml = cfg.format === "toml" || cfg.path.endsWith(".toml");
