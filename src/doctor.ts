@@ -16,7 +16,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve, win32 } from "node:path";
 import { renderCanonicalText } from "./agents";
 import {
   ensureAiGraphPath,
@@ -505,7 +505,10 @@ async function isGeneratedOnlyProjectRoot(args: {
   if (projectRootFromAiRoot(args.rootDir, args.home) == null) {
     return false;
   }
-  return !(await hasCanonicalSource(args.rootDir));
+  return (
+    (await pathExists(args.rootDir)) &&
+    !(await hasCanonicalSource(args.rootDir))
+  );
 }
 
 async function hashFile(pathValue: string): Promise<string> {
@@ -1179,10 +1182,11 @@ async function listCanonicalMarkdownFiles(rootDir: string): Promise<string[]> {
   return out.sort((a, b) => a.localeCompare(b));
 }
 
-function relPathFromRoot(rootDir: string, pathValue: string): string {
-  return pathValue.startsWith(`${rootDir}/`)
-    ? pathValue.slice(rootDir.length + 1)
-    : pathValue;
+export function relPathFromRoot(rootDir: string, pathValue: string): string {
+  if (rootDir.includes("\\") && win32.isAbsolute(rootDir)) {
+    return win32.relative(rootDir, pathValue).replaceAll("\\", "/");
+  }
+  return relative(rootDir, pathValue);
 }
 
 async function inspectCanonicalTemplateRefs(
@@ -1627,12 +1631,14 @@ export async function buildDoctorReport(opts?: {
         message: "Canonical .ai root does not exist.",
         fix: "Initialize the global operating model or project .ai root.",
       });
-      actions.push({
-        id: "init-global-operating-model",
-        label: "Initialize global operating model",
-        command: "fclt templates init operating-model --global",
-        risk: "canonical_write",
-      });
+      if (!projectRoot) {
+        actions.push({
+          id: "init-global-operating-model",
+          label: "Initialize global operating model",
+          command: "fclt templates init operating-model --global",
+          risk: "canonical_write",
+        });
+      }
     }
 
     if (!canonicalSourceExists) {
@@ -1690,6 +1696,8 @@ export async function buildDoctorReport(opts?: {
           "Project .ai contains generated state but no canonical project source.",
         fix: "Initialize, restore, or detach canonical project capability before managed project sync.",
       });
+    }
+    if (generatedOnlyProjectRoot || (projectRoot && !rootExists)) {
       actions.push({
         id: "init-project-ai",
         label: "Preview minimal project enrollment",
@@ -2300,6 +2308,9 @@ async function doctorCommandWithScope(
       return;
     }
 
+    if (repair && graphResult.rebuilt) {
+      console.log(`Repaired generated AI graph: ${generatedGraph}`);
+    }
     if (result.source === "generated") {
       console.log("AI index is healthy.");
       return;
@@ -2316,9 +2327,6 @@ async function doctorCommandWithScope(
       console.log(
         `Rebuilt generated AI index from canonical source: ${generated}`
       );
-    }
-    if (repair && graphResult.rebuilt) {
-      console.log(`Repaired generated AI graph: ${generatedGraph}`);
     }
     if (repair && result.source === "rebuilt") {
       return;

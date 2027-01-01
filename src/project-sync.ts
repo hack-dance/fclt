@@ -1,6 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { projectRootFromAiRoot } from "./paths";
+import { isPlainObject, stringifyTomlObject } from "./util/toml";
 
 type ProjectSyncNamedSurface =
   | "skills"
@@ -21,10 +22,6 @@ interface ProjectSyncToolPolicy {
 
 interface ProjectSyncConfig {
   tools: Record<string, ProjectSyncToolPolicy>;
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
 async function readTomlObject(
@@ -189,64 +186,6 @@ export async function loadConfiguredProjectSyncTools(args: {
   return Object.keys(config.tools).sort((a, b) => a.localeCompare(b));
 }
 
-function escapeTomlString(value: string): string {
-  return value
-    .replace(/\\/g, "\\\\")
-    .replace(/"/g, '\\"')
-    .replace(/\n/g, "\\n");
-}
-
-function formatTomlValue(value: unknown): string {
-  if (typeof value === "string") {
-    return `"${escapeTomlString(value)}"`;
-  }
-  if (typeof value === "boolean") {
-    return value ? "true" : "false";
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((entry) => formatTomlValue(entry)).join(", ")}]`;
-  }
-  if (typeof value === "number" || typeof value === "bigint") {
-    return String(value);
-  }
-  throw new Error(`Unsupported TOML value: ${typeof value}`);
-}
-
-function stringifyTomlObject(obj: Record<string, unknown>): string {
-  const lines: string[] = [];
-
-  function emitTable(table: Record<string, unknown>, pathParts: string[] = []) {
-    const scalars: [string, unknown][] = [];
-    const subtables: [string, Record<string, unknown>][] = [];
-
-    for (const [key, value] of Object.entries(table)) {
-      if (isPlainObject(value)) {
-        subtables.push([key, value]);
-      } else {
-        scalars.push([key, value]);
-      }
-    }
-
-    if (pathParts.length > 0) {
-      if (lines.length > 0) {
-        lines.push("");
-      }
-      lines.push(`[${pathParts.join(".")}]`);
-    }
-
-    for (const [key, value] of scalars) {
-      lines.push(`${key} = ${formatTomlValue(value)}`);
-    }
-
-    for (const [key, subtable] of subtables) {
-      emitTable(subtable, [...pathParts, key]);
-    }
-  }
-
-  emitTable(obj);
-  return `${lines.join("\n")}\n`;
-}
-
 export async function writeProjectSyncPolicy(args: {
   rootDir: string;
   toolPolicies: Record<string, Partial<ProjectSyncToolPolicy>>;
@@ -288,7 +227,7 @@ export async function writeProjectSyncPolicy(args: {
   }
 
   next.project_sync = projectSync;
-  const rendered = stringifyTomlObject(next);
+  const rendered = `${stringifyTomlObject(next)}\n`;
   const currentText = (await Bun.file(targetPath).exists())
     ? await Bun.file(targetPath).text()
     : null;
