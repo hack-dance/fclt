@@ -33,13 +33,10 @@ export interface ManifestSignatureKey {
 export function parseManifestIntegrity(
   raw: unknown
 ): ManifestIntegrity | undefined {
-  if (typeof raw !== "string") {
+  if (raw === undefined) {
     return undefined;
   }
-  const trimmed = raw.trim();
-  if (!trimmed) {
-    return undefined;
-  }
+  const trimmed = typeof raw === "string" ? raw.trim() : "";
 
   const taggedHex = trimmed.match(SHA256_TAGGED_HEX_RE)?.[1];
   if (taggedHex) {
@@ -51,7 +48,7 @@ export function parseManifestIntegrity(
   }
 
   const taggedBase64 = trimmed.match(SHA256_TAGGED_BASE64_RE)?.[1];
-  if (taggedBase64) {
+  if (taggedBase64 && Buffer.from(taggedBase64, "base64").length === 32) {
     return {
       algorithm: "sha256",
       encoding: "base64",
@@ -67,20 +64,48 @@ export function parseManifestIntegrity(
     };
   }
 
-  return undefined;
+  throw new Error("Unsupported manifest integrity; expected a sha256 digest.");
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === "object" && !Array.isArray(v);
 }
 
+export function manifestSetting(
+  entry: Record<string, unknown>,
+  ...names: string[]
+): unknown {
+  const fields = names.filter((name) => Object.hasOwn(entry, name));
+  if (fields.length > 1) {
+    throw new Error(`Conflicting settings: ${fields.join(", ")}.`);
+  }
+  return fields[0] ? entry[fields[0]] : undefined;
+}
+
+function signatureField(
+  obj: Record<string, unknown>,
+  ...names: string[]
+): string | undefined {
+  const value = manifestSetting(obj, ...names);
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== "string" || !value.trim()) {
+    throw new Error(`Invalid manifest signature field: ${names[0]}.`);
+  }
+  return value.trim();
+}
+
 export function parseManifestSignature(
   raw: unknown
 ): ManifestSignature | undefined {
+  if (raw === undefined) {
+    return undefined;
+  }
   if (typeof raw === "string") {
     const value = raw.trim();
     if (!value) {
-      return undefined;
+      throw new Error("Manifest signature is empty.");
     }
     return {
       algorithm: "ed25519",
@@ -89,106 +114,64 @@ export function parseManifestSignature(
   }
 
   if (!isPlainObject(raw)) {
-    return undefined;
+    throw new Error("Manifest signature must be a string or an object.");
   }
-  const obj = raw as Record<string, unknown>;
-  const algorithm =
-    typeof obj.algorithm === "string" ? obj.algorithm.trim() : "ed25519";
-  if (algorithm !== "ed25519") {
-    return undefined;
+  const algorithm = signatureField(raw, "algorithm") ?? "ed25519";
+  if (algorithm.toLowerCase() !== "ed25519") {
+    throw new Error("Unsupported manifest signature algorithm.");
   }
-  const valueRaw =
-    typeof obj.value === "string"
-      ? obj.value
-      : typeof obj.signature === "string"
-        ? obj.signature
-        : typeof obj.sig === "string"
-          ? obj.sig
-          : "";
-  const value = valueRaw.trim();
+  const value = signatureField(raw, "value", "signature", "sig");
   if (!value) {
-    return undefined;
+    throw new Error("Manifest signature has no value.");
   }
-
-  const publicKey =
-    typeof obj.publicKey === "string"
-      ? obj.publicKey
-      : typeof obj.publicKeyPem === "string"
-        ? obj.publicKeyPem
-        : undefined;
-  const keyId =
-    typeof obj.keyId === "string"
-      ? obj.keyId
-      : typeof obj.kid === "string"
-        ? obj.kid
-        : undefined;
-  const publicKeyPath =
-    typeof obj.publicKeyPath === "string"
-      ? obj.publicKeyPath
-      : typeof obj.keyPath === "string"
-        ? obj.keyPath
-        : undefined;
   return {
     algorithm: "ed25519",
     value,
-    keyId: keyId?.trim() || undefined,
-    publicKey: publicKey?.trim() || undefined,
-    publicKeyPath: publicKeyPath?.trim() || undefined,
+    keyId: signatureField(raw, "keyId", "kid"),
+    publicKey: signatureField(raw, "publicKey", "publicKeyPem"),
+    publicKeyPath: signatureField(raw, "publicKeyPath", "keyPath"),
   };
 }
 
 function parseKeyStatus(raw: unknown): ManifestSignatureKeyStatus {
-  if (raw === "revoked") {
-    return "revoked";
+  if (raw === undefined) {
+    return "active";
   }
-  if (raw === "retired") {
-    return "retired";
+  const status = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if (status === "active" || status === "retired" || status === "revoked") {
+    return status;
   }
-  return "active";
+  throw new Error("Unrecognized manifest signature key status.");
 }
 
 export function parseManifestSignatureKeys(
   raw: unknown
 ): ManifestSignatureKey[] {
-  if (!Array.isArray(raw)) {
+  if (raw === undefined) {
     return [];
+  }
+  if (!Array.isArray(raw)) {
+    throw new Error("Manifest signature keys must be an array.");
   }
 
   const out = new Map<string, ManifestSignatureKey>();
   for (const entry of raw) {
     if (!isPlainObject(entry)) {
-      continue;
+      throw new Error("Manifest signature key must be an object.");
     }
-    const obj = entry as Record<string, unknown>;
-    const id =
-      typeof obj.id === "string"
-        ? obj.id.trim()
-        : typeof obj.keyId === "string"
-          ? obj.keyId.trim()
-          : typeof obj.kid === "string"
-            ? obj.kid.trim()
-            : "";
+    const id = signatureField(entry, "id", "keyId", "kid");
     if (!id) {
-      continue;
+      throw new Error("Manifest signature key has no id.");
+    }
+    if (out.has(id)) {
+      throw new Error(`Duplicate manifest signature key id "${id}".`);
     }
 
-    const publicKey =
-      typeof obj.publicKey === "string"
-        ? obj.publicKey
-        : typeof obj.publicKeyPem === "string"
-          ? obj.publicKeyPem
-          : undefined;
-    const publicKeyPath =
-      typeof obj.publicKeyPath === "string"
-        ? obj.publicKeyPath
-        : typeof obj.keyPath === "string"
-          ? obj.keyPath
-          : undefined;
     out.set(id, {
       id,
-      status: parseKeyStatus(obj.status),
-      publicKey: publicKey?.trim() || undefined,
-      publicKeyPath: publicKeyPath?.trim() || undefined,
+      status: parseKeyStatus(entry.status),
+      publicKey: signatureField(entry, "publicKey", "publicKeyPem"),
+      publicKeyPath: signatureField(entry, "publicKeyPath", "keyPath"),
     });
   }
   return Array.from(out.values()).sort((a, b) => a.id.localeCompare(b.id));
