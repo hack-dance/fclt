@@ -2,7 +2,6 @@ import { constants } from "node:fs";
 import { lstat, mkdir, mkdtemp, open, realpath, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { extractServersObject } from "../mcp-config";
 import {
   facultConfigPath,
   facultRootDir,
@@ -11,12 +10,13 @@ import {
 } from "../paths";
 import type { AssetFile, ScanResult } from "../scan";
 import { scan, scanDiscoveryIdentity } from "../scan";
-import {
-  extractCodexTomlMcpServerBlocks,
-  sanitizeCodexTomlMcpText,
-} from "../util/codex-toml";
-import { parseJsonLenient } from "../util/json";
 import { redactInlineSecretTokens } from "../util/secret-patterns";
+import {
+  mcpDefinitions,
+  mcpSafeText,
+  sanitizeAuditFile,
+  sanitizeAuditText,
+} from "./agent-input";
 import {
   type AuditEvaluation,
   auditedRootsFromScan,
@@ -67,8 +67,6 @@ export interface AgentAuditReport {
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === "object" && !Array.isArray(v);
 }
-
-const SECRET_KEY_RE = /(TOKEN|KEY|SECRET|PASSWORD|PASS|BEARER)/i;
 
 function redactPossibleSecrets(value: string): string {
   return redactInlineSecretTokens(value);
@@ -208,59 +206,6 @@ function parseMaxItemsFlag(argv: string[]): number | null {
   return null;
 }
 
-function mcpSafeText(definition: unknown): string {
-  if (!isPlainObject(definition)) {
-    return redactPossibleSecrets(String(definition));
-  }
-
-  const obj = definition as Record<string, unknown>;
-  const out: Record<string, unknown> = {};
-
-  if (typeof obj.transport === "string") {
-    out.transport = obj.transport;
-  }
-  if (typeof obj.command === "string") {
-    out.command = redactPossibleSecrets(obj.command);
-  }
-  if (Array.isArray(obj.args)) {
-    out.args = obj.args.map((v) => redactPossibleSecrets(String(v)));
-  }
-  if (typeof obj.url === "string") {
-    out.url = redactPossibleSecrets(obj.url);
-  }
-  if (isPlainObject(obj.env)) {
-    out.envKeys = Object.keys(obj.env as Record<string, unknown>).sort();
-  }
-  if (isPlainObject(obj.vendorExtensions)) {
-    out.vendorKeys = Object.keys(
-      obj.vendorExtensions as Record<string, unknown>
-    ).sort();
-  }
-
-  return JSON.stringify(out, null, 2);
-}
-
-function sanitizeJsonSecrets(value: unknown): unknown {
-  if (typeof value === "string") {
-    return redactPossibleSecrets(value);
-  }
-  if (Array.isArray(value)) {
-    return value.slice(0, 500).map(sanitizeJsonSecrets);
-  }
-  if (!isPlainObject(value)) {
-    return value;
-  }
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(value)) {
-    if (SECRET_KEY_RE.test(k)) {
-      out[k] = "<redacted>";
-    } else {
-      out[k] = sanitizeJsonSecrets(v);
-    }
-  }
-  return out;
-}
-
 function computeAuditStatus(findings: AuditFinding[]): "passed" | "flagged" {
   const bad = findings.some(
     (f) => f.severity === "high" || f.severity === "critical"
@@ -319,8 +264,7 @@ async function readSkillBundle(
   if (skillText === null) {
     return "";
   }
-  let text = skillText;
-  text = sanitizeEnvAssignments(redactPossibleSecrets(text));
+  const text = sanitizeAuditText(skillText);
 
   const candidates: { path: string; rel: string }[] = [];
   let visited = 0;
@@ -375,7 +319,7 @@ async function readSkillBundle(
     const raw = rawBytes.toString("utf8");
     included.push({
       rel: candidate.rel,
-      content: sanitizeEnvAssignments(redactPossibleSecrets(raw)),
+      content: sanitizeAuditFile(candidate.path, raw),
     });
   }
 
@@ -401,20 +345,8 @@ async function readAssetBundle(
   if (trackedText === null) {
     return "";
   }
-  let text = trackedText;
-  if (text.length > 200_000) {
-    text = text.slice(0, 200_000);
-  }
-  if (asset.format === "json") {
-    try {
-      const parsed = parseJsonLenient(text);
-      text = JSON.stringify(sanitizeJsonSecrets(parsed), null, 2);
-    } catch {
-      // keep raw
-    }
-  }
-  text = sanitizeEnvAssignments(redactPossibleSecrets(text));
-  return text;
+  // Truncating first can turn valid JSON into an unparseable fragment.
+  return sanitizeAuditFile(asset.path, trackedText).slice(0, 200_000);
 }
 
 type PerItemOutput = {
@@ -1312,6 +1244,7 @@ export async function evaluateAgentAudit(opts?: {
   const skills = selectPreferredSkillInstance(skillInstances, canonicalRoot);
 
   // Collect MCP servers from all configs (best-effort), but prefer canonical store definitions.
+  const omittedConfigs = new Map<string, string>();
   const mcpByName = new Map<
     string,
     { name: string; sourceId: string; path: string; definition: unknown }
@@ -1328,68 +1261,26 @@ export async function evaluateAgentAudit(opts?: {
 
   for (const src of scanRes.sources) {
     for (const cfg of src.mcp.configs) {
-      if (cfg.format === "toml" || cfg.path.endsWith(".toml")) {
-        let txt: string;
-        try {
-          txt = await sourceTracker.readText(cfg.path);
-        } catch {
-          continue;
-        }
-        const blocks = extractCodexTomlMcpServerBlocks(txt);
-        for (const [name, blockText] of Object.entries(blocks)) {
-          const definition = sanitizeCodexTomlMcpText(blockText);
-          const existing = mcpByName.get(name);
-          if (!existing) {
-            mcpByName.set(name, {
-              name,
-              sourceId: src.id,
-              path: cfg.path,
-              definition,
-            });
-            continue;
-          }
-          const curScore = mcpScore(existing.path);
-          const nextScore = mcpScore(cfg.path);
-          if (nextScore > curScore) {
-            mcpByName.set(name, {
-              name,
-              sourceId: src.id,
-              path: cfg.path,
-              definition,
-            });
-          }
-        }
+      const toml = cfg.format === "toml" || cfg.path.endsWith(".toml");
+      if (!toml && cfg.format !== "json") {
         continue;
       }
-
-      if (cfg.format !== "json") {
-        continue;
-      }
-      let parsed: unknown;
+      let text: string;
       try {
-        const txt = await sourceTracker.readText(cfg.path);
-        parsed = parseJsonLenient(txt);
+        text = await sourceTracker.readText(cfg.path);
       } catch {
         continue;
       }
-      const serversObj = extractServersObject(parsed);
-      if (!serversObj) {
+      const definitions = mcpDefinitions(text, toml);
+      // Keep known server names addressable even if their file is malformed.
+      if (!(definitions || cfg.servers?.length)) {
+        omittedConfigs.set(cfg.path, src.id);
         continue;
       }
-      for (const [name, definition] of Object.entries(serversObj)) {
+      for (const [name, definition] of definitions ??
+        (cfg.servers ?? []).map((server) => [server, null] as const)) {
         const existing = mcpByName.get(name);
-        if (!existing) {
-          mcpByName.set(name, {
-            name,
-            sourceId: src.id,
-            path: cfg.path,
-            definition,
-          });
-          continue;
-        }
-        const curScore = mcpScore(existing.path);
-        const nextScore = mcpScore(cfg.path);
-        if (nextScore > curScore) {
+        if (!existing || mcpScore(cfg.path) > mcpScore(existing.path)) {
           mcpByName.set(name, {
             name,
             sourceId: src.id,
@@ -1475,6 +1366,15 @@ export async function evaluateAgentAudit(opts?: {
   }
 
   if (!requestedParsed) {
+    for (const [path, sourceId] of omittedConfigs) {
+      items.push({
+        type: "asset",
+        item: `mcp-config:${basename(path)}`,
+        path,
+        sourceId,
+        content: "[content omitted: invalid MCP configuration]",
+      });
+    }
     for (const a of assets.sort(
       (x, y) => x.item.localeCompare(y.item) || x.path.localeCompare(y.path)
     )) {
