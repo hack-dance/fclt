@@ -3289,6 +3289,7 @@ export async function resolveWritebackProject(args: {
   homeDir: string;
 }): Promise<{
   repositoryRoot: string;
+  checkoutRoot: string;
   enrolledRoot?: string;
   tag: string;
 } | null> {
@@ -3329,7 +3330,7 @@ export async function resolveWritebackProject(args: {
   }
   const tag = `project:${origin ?? `${basename(repositoryRoot)}-${sha256(repositoryRoot).slice(0, 8)}`}`;
   if (!canonicalAvailable) {
-    return { repositoryRoot, tag };
+    return { repositoryRoot, checkoutRoot, tag };
   }
   const registry = await loadRegistry(args.homeDir);
   const matches: string[] = [];
@@ -3388,6 +3389,7 @@ export async function resolveWritebackProject(args: {
   const roots = [...new Set(matches)];
   return {
     repositoryRoot,
+    checkoutRoot,
     enrolledRoot: roots.length === 1 ? roots[0] : undefined,
     tag,
   };

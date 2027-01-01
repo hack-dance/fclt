@@ -1260,3 +1260,122 @@ it.each([
     (await readdir(projects)).filter((name) => name.startsWith("repo_"))
   ).toEqual(before);
 });
+
+it.each([
+  true,
+  false,
+])("refuses a tracked skill unique to a linked checkout (enrolled=%s)", async (enroll) => {
+  const args = await fixture({ enroll });
+  const skill = ".ai/skills/linked-only/SKILL.md";
+  const contents = "---\nname: linked-only\ndescription: Fixture\n---\n";
+  await Bun.write(join(args.linked, skill), contents);
+  await args.git(args.linked, "add", skill);
+  await args.git(
+    args.linked,
+    "-c",
+    "user.name=fixture",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "commit",
+    "-qm",
+    "Add linked skill"
+  );
+  expect(await args.git(args.linked, "ls-files", skill)).toBe(skill);
+  expect(await Bun.file(join(args.primary, skill)).exists()).toBe(false);
+  // A merged graph would otherwise resolve the short selector to this global skill.
+  await Bun.write(join(args.homeDir, skill), contents);
+  const linkedRoot = join(args.linked, ".ai");
+  const root = ["--root", linkedRoot];
+  const projectRef = "@project/skills/linked-only";
+  const cases: [string, ...string[]][] = [
+    ["skill:linked-only"],
+    ["linked-only", ...root],
+    [projectRef, ...root],
+    [skill, ...root],
+    [`./${skill}`, ...root],
+    [`${projectRef}/`, ...root],
+    [`${projectRef}/SKILL.md`, ...root],
+    ["skill:linked-only", "--root", args.rootDir],
+  ];
+  if (enroll) {
+    cases.push([projectRef, "--project"]);
+  }
+  for (const [asset, ...flags] of cases) {
+    const result = await cliResult({
+      ...args,
+      cwd: flags.includes(linkedRoot) ? args.homeDir : args.linked,
+      argv: [...addArgs, ...flags, "--asset", asset],
+    });
+    expect(result.code).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("linked worktree");
+    expect(result.stderr).toContain(`primary checkout ${args.primary}`);
+    expect(result.stderr).toContain(projectRef);
+  }
+  for (const dir of [join(args.homeDir, ".ai"), args.rootDir]) {
+    expect(
+      await Bun.file(facultAiWritebackQueuePath(args.homeDir, dir)).exists()
+    ).toBe(false);
+  }
+  if (enroll) {
+    await Bun.write(
+      join(args.rootDir, "agents", "linked-only", "agent.toml"),
+      'description = "Project agent"\n'
+    );
+    const agent = JSON.parse(
+      await cli({
+        ...args,
+        cwd: args.linked,
+        argv: [...addArgs, "--project", "--asset", "linked-only"],
+      })
+    );
+    expect(agent).toMatchObject({
+      scope: "project",
+      assetRef: "@project/agents/linked-only/agent.toml",
+      assetType: "agent",
+    });
+    await Bun.write(join(args.primary, skill), contents);
+    const record = JSON.parse(
+      await cli({
+        ...args,
+        cwd: args.linked,
+        argv: [...addArgs, "--project", "--asset", projectRef],
+      })
+    );
+    expect(record).toMatchObject({
+      scope: "project",
+      projectRoot: args.primary,
+      assetRef: projectRef,
+      assetType: "skill",
+    });
+  }
+}, 15_000);
+
+it("keeps unrelated skill entries and broken checkouts out of project file selection", async () => {
+  const args = await fixture();
+  const entries = join(args.linked, ".ai", "skills");
+  await Bun.write(join(entries, "AGENTS.md"), "Skill directory notes\n");
+  await Bun.write(join(args.primary, "README.md"), "Project documentation\n");
+  await symlink(args.homeDir, join(entries, "README.md"), "dir");
+  const broken = join(args.homeDir, "broken");
+  await Bun.write(join(broken, ".git"), "gitdir: missing\n");
+  await Bun.write(join(broken, ".ai", "config.toml"), "");
+  for (const [cwd, asset] of [
+    [args.linked, "AGENTS.md"],
+    [args.linked, "README.md"],
+    [broken, "AGENTS.md"],
+  ] as const) {
+    const record = JSON.parse(
+      await cli({
+        ...args,
+        cwd,
+        argv: [...addArgs, "--root", args.rootDir, "--asset", asset],
+      })
+    );
+    expect(record).toMatchObject({
+      scope: "project",
+      projectRoot: args.primary,
+      assetRef: `@project/${asset}`,
+    });
+  }
+});
