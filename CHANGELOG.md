@@ -1,3 +1,9 @@
+## [2.36.1](https://github.com/hack-dance/fclt/compare/v2.36.0...v2.36.1) (2027-01-01)
+
+### Bug Fixes
+
+* refuse writebacks for skills found only in a linked worktree ([#160](https://github.com/hack-dance/fclt/issues/160)) ([48034ea](https://github.com/hack-dance/fclt/commit/48034eaa5f83419cc56ab3f68b6e085b219593d1))
+
 ## [2.36.0](https://github.com/hack-dance/fclt/compare/v2.35.4...v2.36.0) (2026-12-11)
 
 ### Features
