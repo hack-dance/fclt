@@ -287,12 +287,19 @@ describe("machine-local global generated state", () => {
       auditStatus: "passed" as const,
     };
     Object.assign(first.index.skills.sample!, settings);
-    Object.assign(first.index.agents["worker.toml"]!, settings);
+    Object.assign(first.index.agents.worker!, settings);
     Object.assign(first.index.mcp.servers.sample!, settings);
-    await Bun.write(first.outputPath, JSON.stringify(first.index));
+    // Older snapshots used the full filename as the flat agent key.
+    const agents = {
+      "worker.toml": { ...first.index.agents.worker, name: "worker.toml" },
+    };
+    await Bun.write(
+      first.outputPath,
+      JSON.stringify({ ...first.index, agents })
+    );
     const second = await buildIndex(args);
     expect(second.index.skills.sample).toMatchObject(settings);
-    expect(second.index.agents["worker.toml"]).toMatchObject(settings);
+    expect(second.index.agents.worker).toMatchObject(settings);
     expect(second.index.mcp.servers.sample).toMatchObject(settings);
   });
 

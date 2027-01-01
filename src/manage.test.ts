@@ -9,7 +9,9 @@ import {
   readFile,
   readlink,
   rm,
+  stat,
   symlink,
+  utimes,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
@@ -3931,5 +3933,122 @@ describe("provider configuration ownership during sync", () => {
     await syncManagedTools({ homeDir: home, rootDir, tool: "codex" });
     expect(await readFile(agentPath, "utf8")).toBe('name = "native"\n');
     expect(await readFile(rulePath, "utf8")).toBe("# Native rule\n");
+  });
+});
+
+describe("repeat managed sync", () => {
+  async function setup() {
+    const home = await createTempDir();
+    const rootDir = join(home, ".ai");
+    await Bun.write(
+      join(rootDir, "agents", "alpha", "agent.toml"),
+      'name = "alpha"'
+    );
+    await Bun.write(
+      join(rootDir, "automations", "daily", "automation.toml"),
+      'id = "daily"'
+    );
+    await Bun.write(join(rootDir, "automations", "daily", "notes.txt"), "");
+    const env = { HOME: home, FACULT_LOCAL_STATE_DIR: join(home, "state") };
+    const args = ["--root", rootDir, LEGACY_MANAGED_MUTATION_FLAG];
+    const managed = await runCli(["manage", "codex", ...args], env);
+    if (managed.code !== 0) {
+      throw new Error(managed.stderr);
+    }
+    return {
+      home,
+      rootDir,
+      sync: (...flags: string[]) => runCli(["sync", ...flags, ...args], env),
+    };
+  }
+  it("parses the overwrite value before the tool", async () => {
+    const { sync } = await setup();
+    const result = await sync(
+      "--builtin-conflicts",
+      "overwrite",
+      "codex",
+      "--dry-run"
+    );
+    expect(result.code, result.stderr).toBe(0);
+  });
+  it("adopts a new plugin once and leaves unchanged canonical files in place", async () => {
+    const { sync, rootDir, home } = await setup();
+    const path = join("sample", ".codex-plugin", "plugin.json");
+    const manifest = join(rootDir, "tools", "codex", "plugins", path);
+    await Bun.write(
+      join(home, "plugins", path),
+      JSON.stringify({ name: "sample", version: "1.0.0" })
+    );
+    const first = await sync("codex", "--adopt-live");
+    expect(first.code, first.stderr).toBe(0);
+    expect((await Bun.file(manifest).json()).name).toBe("sample");
+    await utimes(manifest, 1, 1);
+    const second = await sync("codex", "--adopt-live");
+    expect(second.code, second.stderr).toBe(0);
+    expect((await stat(manifest)).mtimeMs).toBe(1000);
+  }, 15_000);
+  it("keeps the bundled plugin out of canonical storage during adoption", async () => {
+    const { sync, rootDir, home } = await setup();
+    expect(
+      await Bun.file(
+        join(home, "plugins", "fclt", ".codex-plugin", "plugin.json")
+      ).exists()
+    ).toBe(true);
+    const result = await sync("codex", "--adopt-live");
+    expect(result.code, result.stderr).toBe(0);
+    expect(
+      await Bun.file(
+        join(rootDir, "tools", "codex", "plugins", "marketplace.json")
+      ).exists()
+    ).toBe(false);
+    expect(
+      await Bun.file(
+        join(
+          rootDir,
+          "tools",
+          "codex",
+          "plugins",
+          "fclt",
+          ".codex-plugin",
+          "plugin.json"
+        )
+      ).exists()
+    ).toBe(false);
+  });
+  it("does not rewrite agents and automations that lack a final newline", async () => {
+    const { sync, home } = await setup();
+    expect(
+      await Bun.file(join(home, ".codex", "agents", "alpha.toml")).exists()
+    ).toBe(true);
+    const result = await sync("codex", "--dry-run");
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.stdout).not.toContain("would write agent");
+    expect(result.stdout).not.toContain("would write automation");
+  });
+  it("tracks empty automation files without conflicts", async () => {
+    const { sync, home } = await setup();
+    const path = join(home, ".codex", "automations", "daily", "notes.txt");
+    expect(await Bun.file(path).exists()).toBe(true);
+    const result = await sync("codex", "--dry-run");
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.stdout + result.stderr).not.toContain("notes.txt");
+  });
+  it("renders flat TOML agents only once and ignores unrelated files", async () => {
+    const home = await createTempDir();
+    const rootDir = join(home, ".ai");
+    await Bun.write(
+      join(rootDir, "agents", "reviewer.toml"),
+      'name = "reviewer"\n'
+    );
+    await Bun.write(join(rootDir, "agents", "README.md"), "# Notes\n");
+    await Bun.write(join(rootDir, "agents", ".hidden.toml"), "");
+    await Bun.write(join(rootDir, "agents", "agent.json"), "{}");
+    await manageTool("codex", { homeDir: home, rootDir });
+    const files = await readdir(join(home, ".codex", "agents"));
+    expect(files).toContain("reviewer.toml");
+    expect(files).not.toContain("README.md.toml");
+    expect(files).not.toContain(".hidden.toml");
+    expect(files).not.toContain("agent.json.toml");
+    expect(files).not.toContain("reviewer.toml.toml");
   });
 });

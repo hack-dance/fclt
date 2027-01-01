@@ -182,6 +182,22 @@ Return concise, evidence-backed findings.
 }
 
 describe("Claude project render producers", () => {
+  it("accepts a server named constructor with one source owner", async () => {
+    const fixture = await createClaudeFixture();
+    try {
+      await Bun.write(
+        join(fixture.canonicalRoot, "mcp", "claude-stdio.json"),
+        JSON.stringify({
+          mcpServers: { constructor: { command: "node", type: "stdio" } },
+        })
+      );
+      const plan = await buildProjectRenderPlan(fixture);
+      expect(decodedTarget(plan, ".mcp.json")).toContain('"constructor"');
+    } finally {
+      await rm(fixture.projectRoot, { recursive: true, force: true });
+    }
+  });
+
   it("renders deterministic native Claude project surfaces", async () => {
     const fixture = await createClaudeFixture();
     try {
