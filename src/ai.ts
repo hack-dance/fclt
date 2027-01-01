@@ -3139,19 +3139,39 @@ function renderDraftReviewContext(writebacks: AiWritebackRecord[]): string {
     .join("\n");
 }
 
+function proposalTargetText(
+  proposal: AiProposalRecord,
+  draft: string,
+  currentText: string | null
+): string {
+  if (isStandaloneProposalKind(proposal.kind)) {
+    if (currentText !== null) {
+      throw new Error(
+        `Standalone proposal ${proposal.id} target already exists: ${proposal.targets[0]}`
+      );
+    }
+    return `${draft.trimEnd()}\n`;
+  }
+  const addition = extractDraftAddition(proposal.id, draft);
+  const existing = currentText ?? "";
+  return existing.includes(addition)
+    ? existing
+    : `${existing.trimEnd()}\n\n${addition}\n`;
+}
+
 function renderPatchBody(args: {
   targetPath: string;
-  currentText: string;
+  currentText: string | null;
   nextText: string;
 }): string {
   const oldLines = args.currentText
-    .replace(TRAILING_NEWLINE_RE, "")
-    .split("\n");
+    ? args.currentText.replace(TRAILING_NEWLINE_RE, "").split("\n")
+    : [];
   const newLines = args.nextText.replace(TRAILING_NEWLINE_RE, "").split("\n");
   return [
-    `--- ${args.targetPath}`,
+    `--- ${args.currentText === null ? "/dev/null" : args.targetPath}`,
     `+++ ${args.targetPath}`,
-    `@@ -1,${oldLines.length} +1,${newLines.length} @@`,
+    `@@ -${oldLines.length ? 1 : 0},${oldLines.length} +1,${newLines.length} @@`,
     ...oldLines.map((line) => `-${line}`),
     ...newLines.map((line) => `+${line}`),
     "",
@@ -3435,7 +3455,6 @@ export async function draftProposal(
       ? insertDraftRevision(id, baseDraft, args.append)
       : `${baseDraft.trimEnd()}\n\n## Draft Revision\n${args.append.trim()}\n`
     : baseDraft;
-  await writeAiText(draftPath, `${draftBody}\n`, homeDir);
   const currentText = (await fileExists(
     targetNode.path!,
     projectRootFromAiRoot(args.rootDir, homeDir) ?? args.rootDir
@@ -3445,13 +3464,9 @@ export async function draftProposal(
         "utf8",
         projectRootFromAiRoot(args.rootDir, homeDir) ?? args.rootDir
       )
-    : "";
-  const appliedContent = isAppendProposalKind(current.kind)
-    ? extractDraftAddition(id, draftBody)
-    : draftBody.trimEnd();
-  const nextText = currentText.includes(appliedContent)
-    ? currentText
-    : `${currentText.trimEnd()}\n\n${appliedContent}\n`;
+    : null;
+  const nextText = proposalTargetText(current, draftBody, currentText);
+  await writeAiText(draftPath, `${draftBody}\n`, homeDir);
   await writeAiText(
     patchPath,
     `${renderPatchBody({
@@ -3748,15 +3763,11 @@ export async function applyProposal(
       "utf8",
       proposalDraftRoot(draftPath, homeDir, args.rootDir)
     );
-    const existingTarget = snapshot.contents;
-    const nextText = isAppendProposalKind(current.kind)
-      ? (() => {
-          const addition = extractDraftAddition(id, draftText);
-          return existingTarget.includes(addition)
-            ? existingTarget
-            : `${existingTarget.trimEnd()}\n\n${addition}\n`;
-        })()
-      : `${draftText.trimEnd()}\n`;
+    const nextText = proposalTargetText(
+      current,
+      draftText,
+      snapshot.expected?.contents ?? null
+    );
     await replaceAiTarget({
       path: targetNode.path!,
       contents: nextText,

@@ -1393,9 +1393,11 @@ describe("AI filesystem mutation boundaries", () => {
       ...unrelated,
       suggestedDestination: join(tempHome, "unrelated.md"),
     });
+    const original = await Bun.file(globalFile).text();
+    await rm(globalFile);
     await draftProposal(promoted.id, globalArgs);
     await acceptProposal(promoted.id, globalArgs);
-    const original = await Bun.file(globalFile).text();
+    await Bun.write(globalFile, original);
     await seedJson(queue, {
       ...writeback,
       evidence: [{ type: "file", ref: join(tempHome, "source.md") }],
@@ -1408,6 +1410,11 @@ describe("AI filesystem mutation boundaries", () => {
     );
     expect(await Bun.file(globalFile).text()).toBe(original);
     await seedJson(queue, writeback);
+    await expect(applyProposal(promoted.id, globalArgs)).rejects.toThrow(
+      "already exists"
+    );
+    expect(await Bun.file(globalFile).text()).toBe(original);
+    await rm(globalFile);
     expect((await applyProposal(promoted.id, globalArgs)).status).toBe(
       "applied"
     );
@@ -1661,9 +1668,15 @@ describe("security review r4 regressions", () => {
       });
       selectedArgs = { ...args, rootDir: globalRoot };
     }
+    const originalTarget = await Bun.file(targetFile).text();
+    if (layout.startsWith("promoted")) {
+      await rm(targetFile);
+    }
     await draftProposal(selected.id, selectedArgs);
     const accepted = await acceptProposal(selected.id, selectedArgs);
-    const originalTarget = await Bun.file(targetFile).text();
+    if (layout.startsWith("promoted")) {
+      await Bun.write(targetFile, originalTarget);
+    }
     const originalOtherQueue = await Bun.file(otherQueue).text();
     const storedPath = join(
       facultAiProposalDir(homeDir, selectedArgs.rootDir),
@@ -1706,7 +1719,11 @@ describe("security review r4 regressions", () => {
     const globalRoot = join(fixture, "global/.ai");
     process.env.FACULT_ROOT_DIR = globalRoot;
     process.env.FACULT_ROOT_SCOPE = "global";
-    await seedIndexedSkill({ homeDir, rootDir: globalRoot, scope: "global" });
+    const globalFile = await seedIndexedSkill({
+      homeDir,
+      rootDir: globalRoot,
+      scope: "global",
+    });
     const globalArgs = { ...args, rootDir: globalRoot };
     await addWriteback(globalArgs);
     const globalWriteback = await withAllocatedId(
@@ -1743,6 +1760,7 @@ describe("security review r4 regressions", () => {
       rootDir,
       to: "global",
     });
+    await rm(globalFile);
     await draftProposal(promotedLinked.id, globalArgs);
     await acceptProposal(promotedLinked.id, globalArgs);
     await applyProposal(promotedLinked.id, globalArgs);
