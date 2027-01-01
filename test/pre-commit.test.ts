@@ -149,3 +149,89 @@ for (const formatterEdits of [false, true]) {
     expect(await git("ls-files", "--unmerged")).toBe("");
   });
 }
+
+test("pre-commit keeps partial staging when formatting succeeds", async () => {
+  const { repoDir, git, stash, hook } = await fixture(false);
+  await writeFile(join(repoDir, "base.txt"), "staged\n");
+  await git("add", "base.txt");
+  await writeFile(join(repoDir, "base.txt"), "staged\nunstaged\n");
+  const result = await hook();
+  expect(result.code, result.stderr).toBe(0);
+  expect(await git("show", ":base.txt")).toBe("staged");
+  expect(await readFile(join(repoDir, "base.txt"), "utf8")).toBe(
+    "staged\nunstaged\n"
+  );
+  expect(await git("rev-parse", "refs/stash")).toBe(stash);
+});
+
+test("ignores log files and numbered runtime reports", async () => {
+  const { repoDir, git } = await fixture(false);
+  await writeFile(
+    join(repoDir, ".gitignore"),
+    await readFile(join(import.meta.dir, "..", ".gitignore"))
+  );
+  expect(
+    await git(
+      "check-ignore",
+      "node_modules",
+      "sample.log",
+      "report.20260101.1.1.1.json"
+    )
+  ).toBe("node_modules\nsample.log\nreport.20260101.1.1.1.json");
+});
+
+test("pre-commit restores both versions when formatting overlaps a partial edit", async () => {
+  const { repoDir, git, stash, hook } = await fixture(false);
+  await writeFile(join(repoDir, "base.txt"), "staged\n");
+  await git("add", "base.txt");
+  await writeFile(join(repoDir, "base.txt"), "staged\nunstaged\n");
+  const result = await hook(0, "base.txt");
+  expect(result.code).toBe(1);
+  expect(await git("show", ":base.txt")).toBe("staged");
+  expect(await readFile(join(repoDir, "base.txt"), "utf8")).toBe(
+    "staged\nunstaged\n"
+  );
+  expect(await git("rev-parse", "refs/stash")).toBe(stash);
+});
+
+test("pre-commit stages formatter changes and restores a separate edit", async () => {
+  const { repoDir, git, stash, hook } = await fixture(false);
+  await writeFile(join(repoDir, "base.txt"), "unstaged\n");
+  const result = await hook(0, "staged.txt");
+  expect(result.code, result.stderr).toBe(0);
+  expect(await git("show", ":staged.txt")).toBe("formatter output");
+  expect(await git("show", ":base.txt")).toBe("base");
+  expect(await readFile(join(repoDir, "base.txt"), "utf8")).toBe("unstaged\n");
+  expect(await git("rev-parse", "refs/stash")).toBe(stash);
+});
+
+test("pre-commit restores nested edits with diff.noprefix enabled", async () => {
+  const { repoDir, git, stash, hook } = await fixture(false);
+  const nested = join(repoDir, "src", "base.txt");
+  await mkdir(join(repoDir, "src"));
+  await writeFile(nested, "base\n");
+  await git("add", "src/base.txt");
+  await git("commit", "-qm", "nested file", "--", "src/base.txt");
+  await git("config", "diff.noprefix", "true");
+  await writeFile(nested, "unstaged\n");
+  const result = await hook();
+  expect(result.code, result.stderr).toBe(0);
+  expect(await readFile(nested, "utf8")).toBe("unstaged\n");
+  expect(await readFile(join(repoDir, "base.txt"), "utf8")).toBe("base\n");
+  expect(await git("diff", "--cached", "--name-only")).toBe("staged.txt");
+  expect(await git("rev-parse", "refs/stash")).toBe(stash);
+});
+
+test("pre-commit restores interior edits with diff.context set to zero", async () => {
+  const { repoDir, git, stash, hook } = await fixture(false);
+  const path = join(repoDir, "base.txt");
+  await writeFile(path, "first\nbase\nlast\n");
+  await git("commit", "-qm", "multiline file", "--", "base.txt");
+  await git("config", "diff.context", "0");
+  await writeFile(path, "first\nunstaged\nlast\n");
+  const result = await hook();
+  expect(result.code, result.stderr).toBe(0);
+  expect(await readFile(path, "utf8")).toBe("first\nunstaged\nlast\n");
+  expect(await git("diff", "--cached", "--name-only")).toBe("staged.txt");
+  expect(await git("rev-parse", "refs/stash")).toBe(stash);
+});

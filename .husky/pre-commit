@@ -72,18 +72,20 @@ if [ $STASHED -eq 0 ]; then
     done
   fi
 
-  # Restore unstaged changes
-  git stash pop --quiet || true
-
-  # Restore partial staging if files were partially staged
-  if [ -n "$PARTIALLY_STAGED" ]; then
-    for file in $PARTIALLY_STAGED; do
-      if [ -f "$file" ] && echo "$STAGED_FILES" | grep -q "^$file$"; then
-        # File was partially staged - need to unstage the unstaged parts
-        git restore --staged "$file" 2>/dev/null || true
-        git add -p "$file" < /dev/null 2>/dev/null || git add "$file"
-      fi
-    done
+  # Replay only the unstaged delta on top of the formatted index.
+  if ! git diff --binary --unified=3 --no-ext-diff --no-textconv --no-color \
+    --src-prefix=a/ --dst-prefix=b/ "$HOOK_STASH^2" "$HOOK_STASH" | git apply --whitespace=nowarn; then
+    # Formatting overlapped an unstaged edit. Recover the original split.
+    git restore --source="$HOOK_STASH" --worktree -- .
+    git read-tree "$HOOK_STASH^2"
+    if [ "$(git rev-parse -q --verify refs/stash)" = "$HOOK_STASH" ]; then
+      git stash drop --quiet
+    fi
+    echo "Formatting conflicted with unstaged changes. Original staging restored." >&2
+    exit 1
+  fi
+  if [ "$(git rev-parse -q --verify refs/stash)" = "$HOOK_STASH" ]; then
+    git stash drop --quiet
   fi
 else
   # No stash was created, just re-add the formatted files
