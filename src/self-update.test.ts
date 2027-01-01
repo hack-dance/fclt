@@ -31,6 +31,42 @@ describe("parseSelfUpdateArgs", () => {
     expect(parsed).toEqual({ dryRun: false, requestedVersion: "v2.0.0" });
   });
 
+  it("rejects a dry-run flag in place of a version", () => {
+    expect(() => parseSelfUpdateArgs(["--version", "--dry-run"])).toThrow(
+      "--version requires a value."
+    );
+  });
+
+  it("stops before launching the package manager when --version lacks a value", async () => {
+    const home = await mkdtemp(join(tmpdir(), "self-update-options-"));
+    try {
+      const result = Bun.spawnSync(
+        [
+          process.execPath,
+          join(import.meta.dir, "index.ts"),
+          "self-update",
+          "--version",
+          "--dry-run",
+        ],
+        {
+          cwd: home,
+          env: {
+            ...process.env,
+            HOME: home,
+            PATH: home,
+            FACULT_INSTALL_METHOD: "mise-npm",
+          },
+        }
+      );
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr.toString().trim()).toBe(
+        "--version requires a value."
+      );
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
   it("rejects unknown args", () => {
     expect(() => parseSelfUpdateArgs(["--wat"])).toThrow(
       "Unknown option: --wat"
@@ -52,6 +88,15 @@ describe("version helpers", () => {
 });
 
 describe("detectInstallMethod", () => {
+  it("keeps npm source fallback updates on the package manager path", () => {
+    expect(
+      detectInstallMethod(null, {
+        envInstallMethod: "npm-source-fallback",
+        executablePath: "bun",
+      })
+    ).toBe("npm-binary-cache");
+  });
+
   it("uses env override when set", () => {
     const method = detectInstallMethod(null, {
       envInstallMethod: "script-bin",
