@@ -695,7 +695,11 @@ export async function syncAll(args?: {
 
   const results: SyncResult[] = [];
   for (const p of files.sort()) {
-    // Only attempt to sync files that look like they contain markers.
+    if (args?.files?.length) {
+      results.push(await syncFile({ filePath: p, dryRun, rootDir }));
+      continue;
+    }
+    // Only attempt to sync discovered files that look like they contain markers.
     try {
       const f = Bun.file(p);
       if (!(await f.exists())) {

@@ -59,7 +59,9 @@ const KIND_ALIASES: Record<QueryableGraphKind, GraphNodeKind> = {
 };
 
 function normalizeKindToken(token: string): GraphNodeKind | null {
-  return KIND_ALIASES[token as QueryableGraphKind] ?? null;
+  return Object.hasOwn(KIND_ALIASES, token)
+    ? KIND_ALIASES[token as QueryableGraphKind]
+    : null;
 }
 
 function sourceRank(sourceKind: AssetSourceKind): number {
@@ -148,7 +150,9 @@ export function resolveGraphNode(
     matchesSelection(node, selection)
   );
 
-  const exactId = graph.nodes[trimmed];
+  const exactId = Object.hasOwn(graph.nodes, trimmed)
+    ? graph.nodes[trimmed]
+    : undefined;
   if (exactId && matchesSelection(exactId, selection)) {
     return exactId;
   }

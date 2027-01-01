@@ -39,6 +39,7 @@ import { withFacultRootScope } from "./paths";
 import type { QueryFilters } from "./query";
 import {
   filterAgents,
+  filterAutomations,
   filterInstructions,
   filterMcp,
   filterSkills,
@@ -664,18 +665,7 @@ async function listCommand(argv: string[]) {
       entries = filterAgents(index.agents ?? {}, opts.filters);
       break;
     case "automations":
-      entries = Object.values(index.automations ?? {}).filter((entry) => {
-        if (
-          opts.filters.sourceKind &&
-          entry.sourceKind !== opts.filters.sourceKind
-        ) {
-          return false;
-        }
-        if (opts.filters.scope && entry.scope !== opts.filters.scope) {
-          return false;
-        }
-        return true;
-      });
+      entries = filterAutomations(index.automations ?? {}, opts.filters);
       break;
     case "snippets":
       entries = filterSnippets(index.snippets ?? {}, opts.filters);
@@ -998,7 +988,11 @@ async function showCommand(argv: string[]) {
     entry = skill;
   } else if (kind === "mcp" && mcpServer && matchesContext(mcpServer)) {
     entry = mcpServer;
-  } else if (kind === "skills" && agent && matchesContext(agent)) {
+  } else if (
+    (kind === "agents" || kind === "skills") &&
+    agent &&
+    matchesContext(agent)
+  ) {
     kind = "agents";
     entry = agent;
   } else if (
@@ -1010,7 +1004,11 @@ async function showCommand(argv: string[]) {
   } else if (kind === "skills" && automation && matchesContext(automation)) {
     kind = "automations";
     entry = automation;
-  } else if (kind === "skills" && snippet && matchesContext(snippet)) {
+  } else if (
+    (kind === "snippets" || kind === "skills") &&
+    snippet &&
+    matchesContext(snippet)
+  ) {
     kind = "snippets";
     entry = snippet;
   } else if (

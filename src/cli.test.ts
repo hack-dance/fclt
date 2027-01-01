@@ -725,3 +725,92 @@ describe("CLI output contracts", () => {
     }
   });
 });
+
+for (const [kind, name] of [
+  ["agent", "helper"],
+  ["snippet", "guide.md"],
+  ["automation", "daily"],
+] as const) {
+  it(`resolves indexed ${kind} entries with their requested selectors and filters`, async () => {
+    const home = await mkdtemp(join(tmpdir(), "cli-index-"));
+    try {
+      const root = join(home, ".ai");
+      await Bun.write(
+        join(root, "agents", "helper", "agent.toml"),
+        'name = "helper"\n'
+      );
+      await Bun.write(join(root, "snippets", "guide.md"), "Guidance\n");
+      await Bun.write(
+        join(root, "automations", "daily", "automation.toml"),
+        'id = "daily"\n'
+      );
+      const run = (...args: string[]) =>
+        Bun.spawnSync(
+          [
+            process.execPath,
+            join(import.meta.dir, "index.ts"),
+            ...args,
+            "--root",
+            root,
+          ],
+          { cwd: home, env: { ...process.env, HOME: home } }
+        );
+      expect(run("index").exitCode).toBe(0);
+      const list = run("list", `${kind}s`, "--json");
+      expect(list.stdout.toString()).toContain(name);
+      if (kind === "automation") {
+        expect(
+          JSON.parse(
+            run("list", "automations", "--flagged", "--json").stdout.toString()
+          )
+        ).toEqual([]);
+      } else {
+        const result = run("show", `${kind}:${name}`);
+        expect(result.stderr.toString()).toBe("");
+        expect(result.exitCode).toBe(0);
+        expect(result.stdout.toString()).toContain(name);
+      }
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+}
+
+for (const [command, ...args] of [
+  ["snippets", "sync", "missing.md"],
+  [
+    "ai",
+    "writeback",
+    "add",
+    "--kind",
+    "reusable_pattern",
+    "--summary",
+    "sample",
+    "--evidence",
+    "test:sample",
+    "--confidence",
+    "bogus",
+  ],
+]) {
+  it(`rejects invalid explicit input to ${command}`, async () => {
+    const home = await mkdtemp(join(tmpdir(), "cli-input-"));
+    try {
+      await mkdir(join(home, ".ai"));
+      const result = Bun.spawnSync(
+        [
+          process.execPath,
+          join(import.meta.dir, "index.ts"),
+          command!,
+          ...args,
+        ],
+        { cwd: home, env: { ...process.env, HOME: home } }
+      );
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stdout.toString() + result.stderr.toString()).toContain(
+        command === "ai" ? "confidence" : "missing.md"
+      );
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+}

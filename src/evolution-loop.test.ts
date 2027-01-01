@@ -1706,6 +1706,8 @@ describe("evolution loop", () => {
       )
     );
     expect(state.lastFailure.attempts).toBe(1);
+    expect(state.lastRunAt).toBe("2026-01-03T00:00:00.000Z");
+    expect(state.lastSuccessfulCoverageUntil).toBeFalsy();
     const audit = await readFile(
       facultAiEvolutionLoopAuditPath(project.homeDir, project.rootDir),
       "utf8"

@@ -266,7 +266,10 @@ export async function snippetsCommand(argv: string[]) {
     let updatedFiles = 0;
     for (const r of results) {
       if (r.errors.length) {
-        if (r.changes.some((change) => change.status === "error")) {
+        if (
+          !r.changes.length ||
+          r.changes.some((change) => change.status === "error")
+        ) {
           process.exitCode = 1;
         }
         console.log(`${r.filePath}: error`);

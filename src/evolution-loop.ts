@@ -2051,6 +2051,7 @@ async function persistFailedLoopRun(args: {
   const failedState: EvolutionLoopState = {
     ...args.prior,
     generation: generationAfter,
+    lastRunAt: args.generatedAt,
     lastScheduledRunAt:
       args.trigger === "scheduled"
         ? args.generatedAt
