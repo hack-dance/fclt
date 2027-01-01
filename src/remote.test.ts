@@ -20,10 +20,12 @@ import { renderCanonicalText } from "./agents";
 import { facultAiIndexPath, facultLocalStateRoot } from "./paths";
 import {
   checkRemoteUpdates,
+  installCommand,
   installRemoteItem,
   quoteAutomationShellArg,
   scaffoldBuiltinOperatingModelPack,
   scaffoldCodexAutomationTemplate,
+  searchCommand,
   searchRemoteItems,
   setCodexAutomationStatus,
   sourcesCommand,
@@ -167,6 +169,48 @@ describe("remote search/install/update", () => {
     ).toBe(true);
   });
 
+  it("finds search and install arguments after named options", async () => {
+    const { home, root } = await makeTempRoot();
+    const context = { homeDir: home, rootDir: root, cwd: home };
+    const search = await withCapturedConsole(() =>
+      searchCommand(
+        ["--limit", "1", "--index", "facult", "skill-template", "--json"],
+        context
+      )
+    );
+    expect(search.logs.join("")).toContain("skill-template");
+  });
+
+  it("finds install arguments after named options", async () => {
+    const { home, root } = await makeTempRoot();
+    const context = { homeDir: home, rootDir: root, cwd: home };
+    const install = await withCapturedConsole(() =>
+      installCommand(
+        ["--as", "sample", "facult:skill-template", "--json"],
+        context
+      )
+    );
+    expect(install.errors).toEqual([]);
+    expect(
+      await readFile(join(root, "skills", "sample", "SKILL.md"), "utf8")
+    ).toContain("# sample");
+  });
+
+  it("rejects an unknown sources command", async () => {
+    const { home } = await makeTempRoot();
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        join(import.meta.dir, "index.ts"),
+        "sources",
+        "blok",
+        "sample",
+      ],
+      { cwd: home, env: { ...process.env, HOME: home } }
+    );
+    expect(result.exitCode).toBe(2);
+  });
+
   it("installs builtin skill and MCP templates into canonical store", async () => {
     const { home, root } = await makeTempRoot();
 
@@ -274,6 +318,18 @@ describe("remote search/install/update", () => {
       "utf8"
     );
     expect(next).toContain("# v2");
+
+    await writeIndex("1.1.0-beta.1", "preview");
+    const preview = await checkRemoteUpdates({
+      homeDir: home,
+      rootDir: root,
+      cwd: home,
+      apply: true,
+    });
+    expect(preview.applied).toHaveLength(0);
+    expect(
+      await readFile(join(root, "skills", "ops-skill", "SKILL.md"), "utf8")
+    ).toBe(next);
   });
 
   it("verifies checksum-pinned manifest sources before install", async () => {
@@ -1010,6 +1066,28 @@ describe("remote search/install/update", () => {
     );
   });
 
+  it("tries the declared skills.sh branch before fallback URLs", async () => {
+    const { home, root } = await makeTempRoot();
+    const html =
+      '<html>{"source":"https://github.com/acme/deploy-skill/tree/v2/skills/x","skillId":"acme/deploy-skill","name":"Deploy Skill","description":"Ship safely"}</html>';
+    const attempts: string[] = [];
+    await installRemoteItem({
+      ref: "skills.sh:acme/deploy-skill",
+      homeDir: home,
+      rootDir: root,
+      cwd: home,
+      fetchJson: () => Promise.resolve({}),
+      fetchText: (url) => {
+        if (url.includes("skills.sh")) {
+          return Promise.resolve(html);
+        }
+        attempts.push(url);
+        return Promise.resolve("# Sample\n");
+      },
+    });
+    expect(attempts[0]).toContain("/v2/skills/x/SKILL.md");
+  });
+
   it("supports skills.sh alias search/install with github raw fallback", async () => {
     const { home, root } = await makeTempRoot();
     const html = `<html><body>{"source":"https://github.com/acme/deploy-skill","skillId":"acme/deploy-skill","name":"Deploy Skill","description":"Ship safely"}</body></html>`;
@@ -1320,6 +1398,87 @@ describe("templates command", () => {
         )
       ).exists()
     ).toBe(false);
+  });
+
+  for (const flag of ["--project-root", "--cwds"]) {
+    it(`respects ${flag} without an explicit automation scope`, async () => {
+      const { home, root } = await makeTempRoot();
+      const target = join(home, "target");
+      await mkdir(target);
+      await withMutedConsole(() =>
+        templatesCommand(
+          [
+            "init",
+            "automation",
+            "tool-call-audit",
+            "--name",
+            "sample",
+            flag,
+            target,
+          ],
+          { homeDir: home, rootDir: root, cwd: home }
+        )
+      );
+      const text = await readFile(
+        join(home, ".codex", "automations", "sample", "automation.toml"),
+        "utf8"
+      );
+      expect((Bun.TOML.parse(text) as { cwds: string[] }).cwds).toEqual([
+        target,
+      ]);
+    });
+  }
+
+  it("keeps replacement metacharacters in automation roots literal", async () => {
+    const { home, root } = await makeTempRoot();
+    const projectRoot = join(home, "project-$$-$&");
+    await mkdir(projectRoot);
+    await withMutedConsole(() =>
+      templatesCommand(
+        [
+          "init",
+          "automation",
+          "closed-loop-review",
+          "--project-root",
+          projectRoot,
+          "--scope",
+          "project",
+          "--name",
+          "sample",
+        ],
+        { homeDir: home, rootDir: root, cwd: home }
+      )
+    );
+    const text = await readFile(
+      join(home, ".codex", "automations", "sample", "automation.toml"),
+      "utf8"
+    );
+    expect((Bun.TOML.parse(text) as { prompt: string }).prompt).toContain(
+      "project-$$-$&"
+    );
+  });
+
+  it("lists automation scope separately from the version", async () => {
+    const { home, root } = await makeTempRoot();
+    const { logs } = await withCapturedConsole(() =>
+      templatesCommand(["list", "--json"], {
+        homeDir: home,
+        rootDir: root,
+        cwd: home,
+      })
+    );
+    const rows = JSON.parse(logs.join("")) as {
+      id: string;
+      type: string;
+      version: string;
+      scope?: string;
+    }[];
+    const row = rows.find((item) => item.id === "closed-loop-review");
+    expect(row).toMatchObject({
+      type: "automation",
+      version: "",
+      scope: "project",
+    });
   });
 
   it("scaffolds codex automation templates", async () => {

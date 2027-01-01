@@ -497,7 +497,7 @@ function buildSkillsShRawCandidates(entry: SkillsShEntry): string[] {
   if (idMatch) {
     const [owner = "", repo = ""] = entry.id.split("/", 2);
     if (!(owner && repo)) {
-      return uniqueSorted(urls);
+      return Array.from(new Set(urls));
     }
     urls.push(
       `https://raw.githubusercontent.com/${owner}/${repo}/main/SKILL.md`
@@ -507,7 +507,7 @@ function buildSkillsShRawCandidates(entry: SkillsShEntry): string[] {
     );
   }
 
-  return uniqueSorted(urls);
+  return Array.from(new Set(urls));
 }
 
 function skillItemFromEntry(args: {
