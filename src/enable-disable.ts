@@ -8,7 +8,9 @@ import {
   legacyManagedMutationApproved,
 } from "./legacy-mutation-policy";
 import { loadManagedState, syncManagedTools } from "./manage";
+import { extractServersObject } from "./mcp-config";
 import { facultAiIndexPath, facultRootDir } from "./paths";
+import { parseJsonLenient } from "./util/json";
 
 type EntryKind = "skills" | "mcp";
 
@@ -88,51 +90,6 @@ async function writeIndex(homeDir: string, index: FacultIndex) {
   await Bun.write(indexPath, `${JSON.stringify(index, null, 2)}\n`);
 }
 
-function extractServersObject(parsed: Record<string, unknown>): {
-  servers: Record<string, unknown>;
-  set: (servers: Record<string, unknown>) => void;
-} {
-  if (parsed.servers && typeof parsed.servers === "object") {
-    return {
-      servers: parsed.servers as Record<string, unknown>,
-      set: (servers) => {
-        parsed.servers = servers;
-      },
-    };
-  }
-  if (parsed.mcpServers && typeof parsed.mcpServers === "object") {
-    return {
-      servers: parsed.mcpServers as Record<string, unknown>,
-      set: (servers) => {
-        parsed.mcpServers = servers;
-      },
-    };
-  }
-  if (
-    parsed.mcp &&
-    typeof parsed.mcp === "object" &&
-    (parsed.mcp as Record<string, unknown>).servers &&
-    typeof (parsed.mcp as Record<string, unknown>).servers === "object"
-  ) {
-    return {
-      servers: (parsed.mcp as Record<string, unknown>).servers as Record<
-        string,
-        unknown
-      >,
-      set: (servers) => {
-        (parsed.mcp as Record<string, unknown>).servers = servers;
-      },
-    };
-  }
-  parsed.servers = {};
-  return {
-    servers: parsed.servers as Record<string, unknown>,
-    set: (servers) => {
-      parsed.servers = servers;
-    },
-  };
-}
-
 async function updateCanonicalServers({
   rootDir,
   updates,
@@ -165,13 +122,20 @@ async function updateCanonicalServers({
   }
 
   const raw = await Bun.file(sourcePath).text();
-  const parsed = JSON.parse(raw) as Record<string, unknown>;
-  const container = extractServersObject(parsed);
+  const parsed = parseJsonLenient(raw);
+  const servers = extractServersObject(parsed);
+  if (!servers) {
+    throw new Error("Missing canonical MCP server map.");
+  }
 
   for (const name of updates) {
-    const entry = container.servers[name];
-    if (!entry || typeof entry !== "object") {
-      continue;
+    const entry = servers[name];
+    if (
+      !(Object.hasOwn(servers, name) && entry) ||
+      typeof entry !== "object" ||
+      Array.isArray(entry)
+    ) {
+      throw new Error(`Missing or invalid canonical MCP server: ${name}`);
     }
     const next = computeNextEnabledFor({
       current: (entry as Record<string, unknown>).enabledFor,
@@ -182,7 +146,6 @@ async function updateCanonicalServers({
     (entry as Record<string, unknown>).enabledFor = next;
   }
 
-  container.set(container.servers);
   await Bun.write(sourcePath, `${JSON.stringify(parsed, null, 2)}\n`);
 }
 
@@ -262,9 +225,6 @@ export async function applyEnableDisable({
     throw new Error(`Entries not found: ${missing.join(", ")}`);
   }
 
-  index.updatedAt = new Date().toISOString();
-  await writeIndex(home, index);
-
   await updateCanonicalServers({
     rootDir: root,
     updates: mcpUpdates,
@@ -272,6 +232,9 @@ export async function applyEnableDisable({
     targetTools,
     mode,
   });
+
+  index.updatedAt = new Date().toISOString();
+  await writeIndex(home, index);
 
   if (toolsToSync.length) {
     for (const tool of toolsToSync) {

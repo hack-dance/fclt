@@ -85,15 +85,27 @@ export function canonicalMcpPaths(
 async function loadServersFromPath(
   path: string
 ): Promise<Record<string, unknown>> {
-  const file = Bun.file(path);
-  if (!(await file.exists())) {
-    return {};
+  let text: string;
+  try {
+    text = await Bun.file(path).text();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return {};
+    }
+    throw error;
   }
   try {
-    const parsed = parseJsonLenient(await file.text());
-    return extractServersObject(parsed) ?? {};
-  } catch {
-    return {};
+    const parsed = parseJsonLenient(text);
+    if (isPlainObject(parsed) && Object.keys(parsed).length === 0) {
+      return {};
+    }
+    const servers = extractServersObject(parsed);
+    if (!servers) {
+      throw new Error("Expected an MCP server map");
+    }
+    return servers;
+  } catch (cause) {
+    throw new Error(`Invalid canonical MCP configuration: ${path}`, { cause });
   }
 }
 

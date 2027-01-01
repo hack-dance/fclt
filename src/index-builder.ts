@@ -40,6 +40,7 @@ import {
   projectSlugFromAiRoot,
   withFacultRootScope,
 } from "./paths";
+import { parseJsonLenient } from "./util/json";
 
 interface AssetEntryBase {
   sourceKind?: AssetSourceKind;
@@ -554,11 +555,6 @@ async function statIsoTime(p: string): Promise<string | undefined> {
   }
 }
 
-async function readJsonSafe(p: string): Promise<unknown> {
-  const txt = await indexFile(p).text();
-  return JSON.parse(txt);
-}
-
 function canonicalRefForPath(
   source: IndexedSource,
   _category:
@@ -692,10 +688,9 @@ async function indexMcpServers(
       return out;
     }
 
-    const data = (await readJsonSafe(mcpConfigPath)) as Record<
-      string,
-      unknown
-    > | null;
+    const data = parseJsonLenient(
+      await indexFile(mcpConfigPath).text()
+    ) as Record<string, unknown> | null;
 
     // Accept a few shapes:
     // 1) { servers: { name: {...} } }

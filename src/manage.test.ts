@@ -218,6 +218,60 @@ async function runCli(
 }
 
 describe("managed state", () => {
+  for (const operation of ["manage", "sync"]) {
+    it(`preserves both MCP files when ${operation} reads malformed canonical JSON`, async () => {
+      const home = await createTempDir();
+      const rootDir = join(home, ".ai");
+      const tracked = join(rootDir, "mcp", "servers.json");
+      const live = join(home, ".cursor", "mcp.json");
+      const env = { HOME: home, FACULT_LOCAL_STATE_DIR: join(home, "state") };
+      const args = [
+        "cursor",
+        "--global",
+        "--root",
+        rootDir,
+        LEGACY_MANAGED_MUTATION_FLAG,
+      ];
+      if (operation === "sync") {
+        await writeJson(tracked, {
+          servers: { existing: { command: "echo" } },
+        });
+        expect((await runCli(["manage", ...args], env)).code).toBe(0);
+      } else {
+        await writeJson(live, {
+          mcpServers: { existing: { command: "echo" } },
+        });
+        args.push("--adopt-existing");
+      }
+      const broken = '{"servers": {';
+      await Bun.write(tracked, broken);
+      const before = await readFile(live, "utf8");
+      expect(before).toContain("existing");
+      const result = await runCli([operation, ...args], env);
+      expect({
+        tracked: await readFile(tracked, "utf8"),
+        live: await readFile(live, "utf8"),
+      }).toEqual({ tracked: broken, live: before });
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toContain("servers.json");
+    });
+  }
+
+  it("adopts live servers when the canonical file is absent", async () => {
+    const home = await createTempDir();
+    const rootDir = join(home, ".ai");
+    await mkdir(rootDir);
+    await writeJson(join(home, ".cursor", "mcp.json"), {
+      mcpServers: { existing: { command: "echo" } },
+    });
+    await manageTool("cursor", { homeDir: home, rootDir, adoptExisting: true });
+    expect(await Bun.file(join(rootDir, "mcp", "servers.json")).json()).toEqual(
+      {
+        servers: { existing: { command: "echo" } },
+      }
+    );
+  });
+
   it("loads default state when missing", async () => {
     const home = await createTempDir();
     const state = await loadManagedState(home);
