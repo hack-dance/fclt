@@ -495,6 +495,24 @@ describe("fclt plugin runtime staging and recovery", () => {
     ).rejects.toThrow("symbolic link");
   });
 
+  it("retains the rollback target when applying the active version again", async () => {
+    const { env } = await tempEnvironment();
+    await stageAndApply({ env, version: "9.9.8" });
+    const staged = await stageAndApply({ env, version: "9.9.9" });
+    await runtime.applyStagedRuntime({
+      approve: true,
+      env,
+      version: "9.9.9",
+      expectedSha256: staged.manifest.sha256,
+    });
+    const rollback = await runtime.rollbackRuntime({
+      approve: true,
+      env,
+      expectedActiveVersion: "9.9.9",
+    });
+    expect(rollback.active.packageVersion).toBe("9.9.8");
+  });
+
   it("rolls back to the prior verified runtime and refuses corrupt recovery data", async () => {
     const { env, root } = await tempEnvironment();
     await stageAndApply({ env, version: "9.9.8" });

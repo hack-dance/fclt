@@ -1720,7 +1720,18 @@ let buffer = Buffer.alloc(0);
 
 function dispatch(body, framing) {
   transportFraming = framing;
-  handle(JSON.parse(body)).catch((error) => {
+  let message;
+  try {
+    message = JSON.parse(body);
+  } catch {
+    send({
+      jsonrpc: "2.0",
+      id: null,
+      error: { code: -32_700, message: "Parse error" },
+    });
+    return;
+  }
+  handle(message).catch((error) => {
     send({
       jsonrpc: "2.0",
       id: null,

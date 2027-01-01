@@ -971,7 +971,8 @@ async function applyStagedRuntime(options) {
     await verifyManifestExecutable(manifest, root, stageDir);
 
     const activePath = path.join(root, "active.json");
-    const previous = await readJson(activePath);
+    const current = await readJson(activePath);
+    const previous = current?.version === version ? current.previous : current;
     const versionDir = await assertManagedPath(
       path.join(root, "versions", version),
       root
