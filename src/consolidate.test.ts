@@ -42,6 +42,47 @@ async function makeTempEnv(): Promise<{
   return { home, rootDir, workspace, fromRoot };
 }
 
+async function consolidateWithCursor(
+  registry: string,
+  options?: { unreadable: boolean }
+) {
+  const { home, workspace } = await makeTempEnv();
+  const path = join(home, ".ai", "mcp", "mcp.json");
+  await Bun.write(path, registry);
+  await Bun.write(
+    join(home, ".cursor", "mcp.json"),
+    JSON.stringify({ mcpServers: { incoming: { command: "new" } } })
+  );
+  if (options?.unreadable) {
+    await chmod(path, 0o200);
+  }
+  let result: Bun.SyncSubprocess<"pipe", "pipe">;
+  try {
+    result = Bun.spawnSync(
+      [
+        process.execPath,
+        join(import.meta.dir, "index.ts"),
+        "consolidate",
+        "--auto",
+        "keep-current",
+      ],
+      {
+        cwd: workspace,
+        env: { ...process.env, HOME: home, FACULT_ROOT_DIR: "" },
+      }
+    );
+  } finally {
+    if (options?.unreadable) {
+      await chmod(path, 0o600);
+    }
+  }
+  return {
+    exitCode: result.exitCode,
+    stderr: result.stderr.toString(),
+    content: await readFile(path, "utf8"),
+  };
+}
+
 async function withMutedConsole(fn: () => Promise<void>) {
   const prevLog = console.log;
   const prevError = console.error;
@@ -71,6 +112,80 @@ afterEach(async () => {
 });
 
 describe("consolidate command", () => {
+  it("keeps existing MCP servers when the registry contains comments", async () => {
+    const result = await consolidateWithCursor(`{
+      // keep me
+      "mcpServers": {"precious": {"command": "echo"}}
+    }`);
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.content).mcpServers).toMatchObject({
+      precious: { command: "echo" },
+      incoming: { command: "new" },
+    });
+  });
+
+  it("keeps existing MCP servers and metadata from a servers registry", async () => {
+    const result = await consolidateWithCursor(
+      JSON.stringify({ servers: { precious: { command: "echo" } }, custom: 42 })
+    );
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.content)).toMatchObject({
+      mcpServers: {
+        precious: { command: "echo" },
+        incoming: { command: "new" },
+      },
+      vendorExtensions: { custom: 42 },
+    });
+  });
+
+  it("keeps the current definition when Cursor has the same server name", async () => {
+    const result = await consolidateWithCursor(
+      '{"mcpServers":{"incoming":{"command":"original"}}}'
+    );
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.content).mcpServers.incoming.command).toBe(
+      "original"
+    );
+  });
+
+  it("does not re-import the registry through a symlink", async () => {
+    const { home } = await makeTempEnv();
+    const path = join(home, ".ai", "mcp", "mcp.json");
+    const original = '{"servers":{"precious":{"command":"echo"}}}';
+    await Bun.write(path, original);
+    await mkdir(join(home, ".cursor"));
+    await symlink(path, join(home, ".cursor", "mcp.json"));
+
+    await consolidateCommand(["--auto", "keep-incoming"], { homeDir: home });
+    expect(process.exitCode).not.toBe(1);
+    expect(await readFile(path, "utf8")).toBe(original);
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "refuses to replace a writable registry it cannot read",
+    async () => {
+      const original = '{"mcpServers":{"precious":{"command":"echo"}}}';
+      const result = await consolidateWithCursor(original, {
+        unreadable: true,
+      });
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain("mcp.json");
+      expect(result.content).toBe(original);
+    }
+  );
+
+  it.each([
+    '{"mcpServers":',
+    '{"mcpServers":[]}',
+    "null",
+    '{"servers":{},"mcpServers":{}}',
+  ])("leaves an invalid MCP registry untouched (%s)", async (original) => {
+    const result = await consolidateWithCursor(original);
+    expect(result.content).toBe(original);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("mcp.json");
+  });
+
   it("respects --from roots in auto mode and consolidates skills non-interactively", async () => {
     const { rootDir, fromRoot } = await makeTempEnv();
     const skillDir = join(fromRoot, "my-skill");

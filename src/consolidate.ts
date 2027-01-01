@@ -25,6 +25,7 @@ import {
   facultRootDir,
   facultStateDir,
   legacyExternalFacultStateDir,
+  pathsPhysicallyEquivalent,
 } from "./paths";
 import { type McpConfig, type ScanResult, scan } from "./scan";
 import type {
@@ -32,6 +33,7 @@ import type {
   CanonicalMcpServer,
   McpTransport,
 } from "./schema";
+import { parseJsonLenient } from "./util/json";
 import { computeSkillOccurrences, lastModified } from "./util/skills";
 
 interface ConsolidatedEntry {
@@ -281,7 +283,7 @@ async function readMcpServers(
 ): Promise<Record<string, unknown> | null> {
   try {
     const txt = await Bun.file(p).text();
-    const obj = JSON.parse(txt) as Record<string, unknown> | null;
+    const obj = parseJsonLenient(txt) as Record<string, unknown> | null;
     const servers =
       (obj?.mcpServers as Record<string, unknown> | undefined) ??
       ((obj?.mcp as Record<string, unknown> | undefined)?.servers as
@@ -297,7 +299,10 @@ async function readMcpServers(
   return null;
 }
 
-async function buildMcpLocations(res: ScanResult): Promise<{
+async function buildMcpLocations(
+  res: ScanResult,
+  consolidatedPath: string
+): Promise<{
   servers: Map<string, McpServerLocation[]>;
   configs: McpConfigLocation[];
 }> {
@@ -306,6 +311,10 @@ async function buildMcpLocations(res: ScanResult): Promise<{
   const items = collectMcpConfigs(res);
   for (const item of items) {
     const configPath = item.config.path;
+    // The default scan includes the registry itself. It is never an import.
+    if (pathsPhysicallyEquivalent(configPath, consolidatedPath)) {
+      continue;
+    }
     const modified = await lastModified(configPath);
     const serverDefs = await readMcpServers(configPath);
     if (serverDefs) {
@@ -933,44 +942,42 @@ function defaultCanonicalMcpObject(): McpConsolidatedObject {
 }
 
 function coerceCanonicalMcpRegistry(
-  parsedUnknown: unknown
+  parsed: unknown
 ): McpConsolidatedObject | null {
-  if (!isPlainObject(parsedUnknown)) {
+  if (!isPlainObject(parsed)) {
     return null;
   }
 
-  const parsedObj = parsedUnknown as Record<string, unknown>;
-  const rawServers = parsedObj.mcpServers;
+  const { mcpServers, servers, version, updatedAt, ...vendorTop } = parsed;
+  if (mcpServers !== undefined && servers !== undefined) {
+    return null;
+  }
+  const rawServers = mcpServers ?? servers;
   if (!isPlainObject(rawServers)) {
     return null;
   }
 
   // Already canonical.
   if (
-    parsedObj.version === 1 &&
-    typeof parsedObj.updatedAt === "string" &&
-    isPlainObject(parsedObj.mcpServers)
+    version === 1 &&
+    typeof updatedAt === "string" &&
+    isPlainObject(mcpServers)
   ) {
-    return parsedUnknown as unknown as McpConsolidatedObject;
+    return parsed as unknown as McpConsolidatedObject;
   }
 
   // Legacy shape: migrate minimally and preserve unknown fields.
   const migrated = defaultCanonicalMcpObject();
 
-  for (const [name, cfg] of Object.entries(rawServers)) {
-    migrated.mcpServers[name] = {
+  migrated.mcpServers = Object.fromEntries(
+    Object.entries(rawServers).map(([name, cfg]) => [
       name,
-      vendorExtensions: isPlainObject(cfg) ? { ...cfg } : { raw: cfg },
-    };
-  }
+      isPlainObject(cfg)
+        ? { ...cfg, name }
+        : { name, vendorExtensions: { raw: cfg } },
+    ])
+  );
 
-  const vendorTop: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(parsedObj)) {
-    if (k === "mcpServers" || k === "version" || k === "updatedAt") {
-      continue;
-    }
-    vendorTop[k] = v;
-  }
   if (Object.keys(vendorTop).length) {
     migrated.vendorExtensions = vendorTop;
   }
@@ -981,18 +988,22 @@ function coerceCanonicalMcpRegistry(
 async function loadConsolidatedMcpObject(
   path: string
 ): Promise<McpConsolidatedObject> {
-  if (!(await fileExists(path))) {
-    return defaultCanonicalMcpObject();
-  }
+  let parsed: unknown;
   try {
-    const txt = await Bun.file(path).text();
-    const parsedUnknown = JSON.parse(txt) as unknown;
-    return (
-      coerceCanonicalMcpRegistry(parsedUnknown) ?? defaultCanonicalMcpObject()
-    );
-  } catch {
-    return defaultCanonicalMcpObject();
+    parsed = parseJsonLenient(await Bun.file(path).text());
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return defaultCanonicalMcpObject();
+    }
+    throw new Error(`Cannot read MCP registry at ${path}`, { cause: error });
   }
+  const registry = coerceCanonicalMcpRegistry(parsed);
+  if (!registry) {
+    throw new Error(
+      `Invalid MCP registry at ${path}: expected a single mcpServers or servers object`
+    );
+  }
+  return registry;
 }
 
 async function mergeServerAndSave({
@@ -1451,10 +1462,10 @@ async function consolidateMcpServers(
   force: boolean,
   autoMode: AutoMode | undefined
 ) {
-  const { servers, configs } = await buildMcpLocations(res);
-  const serverNames = [...servers.keys()].sort();
   const consolidatedPath = join(targets.mcp, "mcp.json");
   const consolidatedObj = await loadConsolidatedMcpObject(consolidatedPath);
+  const { servers, configs } = await buildMcpLocations(res, consolidatedPath);
+  const serverNames = [...servers.keys()].sort();
 
   for (const serverName of serverNames) {
     if (state.mcpServers[serverName] && !force) {
