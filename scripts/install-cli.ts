@@ -1,6 +1,14 @@
 #!/usr/bin/env bun
 
-import { chmod, lstat, mkdir, readlink, rm, symlink } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  readlink,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { facultInstallStatePath } from "../src/paths";
 
@@ -101,16 +109,59 @@ async function main(parsed: ParseOk): Promise<number> {
     return 1;
   }
 
+  const aliases = COMPATIBILITY_CLI_NAMES.map(
+    (name): DesiredInstall => ({
+      ...desired,
+      targetPath: resolve(installDir, name),
+      ...(desired.kind === "wrapper"
+        ? {
+            content: desired.content.replace(
+              "# fclt local-dev shim",
+              "# fclt compatibility shim"
+            ),
+          }
+        : {}),
+    })
+  );
+  for (const alias of aliases) {
+    const existing = await readCurrentInstall(alias.targetPath);
+    if (
+      !parsed.force &&
+      existing.status === "present" &&
+      !isSameInstall({ current: existing, desired: alias })
+    ) {
+      process.stderr.write(
+        `Refusing to overwrite ${alias.targetPath} without --force.\n`
+      );
+      return 1;
+    }
+  }
+
   if (current.status === "present") {
     await rm(targetPath, { force: true });
   }
 
   await applyInstall(desired);
-  await installCompatibilityAliases({
-    desired,
-    installDir,
-    force: parsed.force,
-  });
+  for (const alias of aliases) {
+    if (parsed.force) {
+      await rm(alias.targetPath, { force: true });
+    } else if (
+      isSameInstall({
+        current: await readCurrentInstall(alias.targetPath),
+        desired: alias,
+      })
+    ) {
+      continue;
+    }
+    if (alias.kind === "wrapper") {
+      await writeFile(alias.targetPath, alias.content, {
+        flag: "wx",
+        mode: 0o755,
+      });
+    } else {
+      await applyInstall(alias);
+    }
+  }
   await writeInstallState({
     home,
     method: parsed.mode === "dev" ? "script-dev" : "script-bin",
@@ -264,32 +315,6 @@ async function applyInstall(desired: DesiredInstall): Promise<void> {
   }
   await Bun.write(desired.targetPath, desired.content);
   await chmod(desired.targetPath, 0o755);
-}
-
-async function installCompatibilityAliases(args: {
-  desired: DesiredInstall;
-  installDir: string;
-  force: boolean;
-}) {
-  for (const alias of COMPATIBILITY_CLI_NAMES) {
-    const aliasPath = resolve(args.installDir, alias);
-    const current = await readCurrentInstall(aliasPath);
-    if (current.status === "present") {
-      await rm(aliasPath, { force: true });
-    }
-
-    if (args.desired.kind === "symlink") {
-      await symlink(args.desired.linkTarget, aliasPath);
-      continue;
-    }
-
-    const aliasContent = args.desired.content.replace(
-      "# fclt local-dev shim",
-      "# fclt compatibility shim"
-    );
-    await Bun.write(aliasPath, aliasContent);
-    await chmod(aliasPath, 0o755);
-  }
 }
 
 function shellQuote(value: string): string {
